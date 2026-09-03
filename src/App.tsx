@@ -85,12 +85,24 @@ export default function App() {
     return h;
   }, []);
 
-  const refreshIngest = useCallback(async (id: number) => {
+  const refreshIngest = useCallback(async (id: number, opts?: { open?: boolean }) => {
     const d = await api.ingest(id);
     setDetail(d);
-    setView(viewForStatus(d.ingest.status, d));
+    // Only jump to Process/Review when the user opens an ingest, or when we
+    // are already on that ingest's flow. Never yank the user off Home.
+    setView((current) => {
+      if (opts?.open) return viewForStatus(d.ingest.status, d);
+      const onIngestFlow = ["pipeline", "review", "complete", "analyze"].includes(current);
+      if (!onIngestFlow) return current;
+      return viewForStatus(d.ingest.status, d);
+    });
     return d;
   }, []);
+
+  const goHome = useCallback(() => {
+    setView("home");
+    refreshHome().catch(() => undefined);
+  }, [refreshHome]);
 
   useEffect(() => {
     refreshHome().catch((e) => setError(String(e)));
@@ -105,6 +117,7 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     listen<number>("ingest-updated", (ev) => {
       if (detail && ev.payload === detail.ingest.id) {
+        // Update progress data only — do not force navigation.
         refreshIngest(detail.ingest.id).catch(() => undefined);
       }
     }).then((fn) => {
@@ -141,16 +154,16 @@ export default function App() {
     return (
       <CommandCenterScreen
         home={home}
-        onBack={() => setView("home")}
+        onBack={goHome}
         onOpenIngest={(id) => {
-          refreshIngest(id).catch((e) => setError(String(e)));
+          refreshIngest(id, { open: true }).catch((e) => setError(String(e)));
         }}
       />
     );
   }
 
   if (view === "settings") {
-    return <SettingsScreen onBack={() => setView("home")} />;
+    return <SettingsScreen onBack={goHome} />;
   }
 
   if (view === "detect" && volume) {
@@ -158,7 +171,7 @@ export default function App() {
       <MediaDetectedScreen
         volume={volume}
         inspecting={inspecting}
-        onBack={() => setView("home")}
+        onBack={goHome}
         onStart={(prefixes) => {
           setSelectedPrefixes(prefixes);
           setView("show");
@@ -274,7 +287,7 @@ export default function App() {
       detail.recordings.length > 0 &&
       detail.recordings.every((r) => r.nas.status === "Delivered" && r.dropbox.status === "Delivered");
     if (view === "complete" || (detail.ingest.status === "Delivered" && actuallyDone)) {
-      return <CompleteScreen detail={detail} onHome={() => setView("home")} />;
+      return <CompleteScreen detail={detail} onHome={goHome} />;
     }
     return (
       <ProcessScreen
@@ -283,13 +296,13 @@ export default function App() {
         onResume={() => api.resume(detail.ingest.id).then(() => refreshIngest(detail.ingest.id))}
         onRetry={(id) => api.retry(id).then(() => refreshIngest(detail.ingest.id))}
         onCancel={(id) => api.cancel(id)}
-        onHome={() => setView("home")}
+        onHome={goHome}
       />
     );
   }
 
   if (view === "show-health" && showHealth) {
-    return <ShowHealthScreen health={showHealth} onBack={() => setView("home")} />;
+    return <ShowHealthScreen health={showHealth} onBack={goHome} />;
   }
 
   if (!home) {
@@ -303,7 +316,7 @@ export default function App() {
       home={home}
       onSelectVolume={selectVolume}
       onOpenIngest={(id) => {
-        refreshIngest(id).catch((e) => setError(String(e)));
+        refreshIngest(id, { open: true }).catch((e) => setError(String(e)));
       }}
       onOpenShow={async (id) => {
         try {
