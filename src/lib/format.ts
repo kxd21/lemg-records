@@ -1,9 +1,10 @@
 export function bytes(n: number | null | undefined): string {
   if (n == null || Number.isNaN(n)) return "—";
   const k = 1024;
-  if (n >= k * k * k) return `${(n / (k * k * k)).toFixed(2)} TB`;
-  if (n >= k * k) return `${(n / (k * k)).toFixed(2)} GB`;
-  if (n >= k) return `${(n / k).toFixed(0)} MB`;
+  if (n >= k ** 4) return `${(n / k ** 4).toFixed(2)} TB`;
+  if (n >= k ** 3) return `${(n / k ** 3).toFixed(2)} GB`;
+  if (n >= k ** 2) return `${(n / k ** 2).toFixed(2)} MB`;
+  if (n >= k) return `${(n / k).toFixed(0)} KB`;
   return `${n} B`;
 }
 
@@ -25,6 +26,22 @@ export function eta(seconds: number | null | undefined): string {
 
 export function pct(n: number | null | undefined): string {
   return `${Math.round(n ?? 0)}%`;
+}
+
+export function recordingDateTime(value: string | null | undefined): string {
+  if (!value) return "Date & time unavailable";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    timeZoneName: "short",
+  }).format(date);
 }
 
 export function statusTone(status: string): string {

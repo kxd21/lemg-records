@@ -30,7 +30,7 @@ impl RecorderAdapter for AjaKiProGoAdapter {
         if let Some(ch) = channel_from(ctx) {
             ev.push(Evidence {
                 kind: "channel".into(),
-                detail: format!("Ki Pro GO Channel {ch} metadata or folder"),
+                detail: format!("Ki Pro GO Channel {ch} suggests camera {ch} → CAM{ch:0>2} (confirm or remember a different mapping)"),
             });
         }
         if let Some((class, why)) = classify_from_name(&format!("{} {}", ctx.relative_path, ctx.filename)) {

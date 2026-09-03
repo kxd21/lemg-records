@@ -11,6 +11,7 @@ import { Field, GhostButton, PrimaryButton, inputClass } from "../components/ui"
 
 export function SettingsScreen({ onBack }: { onBack: () => void }) {
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [nasProbe, setNasProbe] = useState<NasProbe | null>(null);
@@ -25,17 +26,29 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
     return mounts;
   }
 
-  useEffect(() => {
-    api.config().then(async (c) => {
+  async function loadSettings() {
+    setLoadError(null);
+    try {
+      const c = await api.config();
       setConfig(c);
-      const [dbx, mounts, smb] = await Promise.all([
+      const [dbxResult, mountsResult, smbResult] = await Promise.allSettled([
         api.testDropbox(),
         api.listMountedShares(),
         api.listSmbServers(),
       ]);
-      setDropboxProbe(dbx);
+
+      const mounts = mountsResult.status === "fulfilled" ? mountsResult.value : [];
+      if (dbxResult.status === "fulfilled") setDropboxProbe(dbxResult.value);
       setShares(mounts);
-      setServers(smb);
+      if (smbResult.status === "fulfilled") setServers(smbResult.value);
+
+      const unavailable: string[] = [];
+      if (dbxResult.status === "rejected") unavailable.push("Dropbox status");
+      if (mountsResult.status === "rejected") unavailable.push("mounted volumes");
+      if (smbResult.status === "rejected") unavailable.push("network servers");
+      if (unavailable.length > 0) {
+        setMsg(`Settings loaded, but ${unavailable.join(", ")} could not be checked.`);
+      }
 
       const network = mounts.filter((m) => m.is_network);
       // If a NAS share is mounted and nothing is configured yet, preselect it.
@@ -72,7 +85,13 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             : "Path set but not in the mount list yet.",
         });
       }
-    });
+    } catch (e) {
+      setLoadError(`Could not load settings: ${String(e).replace(/^Error:\s*/, "")}`);
+    }
+  }
+
+  useEffect(() => {
+    void loadSettings();
   }, []);
 
   // Only poll the mount table (fast). Never re-run Bonjour on a timer — that freezes the UI.
@@ -87,12 +106,30 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
 
   if (!config) {
     return (
-      <div className="flex h-full items-center justify-center text-muted">Loading settings…</div>
+      <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+        <p className={loadError ? "text-bad" : "text-muted"} role={loadError ? "alert" : undefined}>
+          {loadError || "Loading settings…"}
+        </p>
+        {loadError ? (
+          <div className="flex gap-2">
+            <GhostButton onClick={onBack}>← Home</GhostButton>
+            <PrimaryButton onClick={loadSettings}>Try again</PrimaryButton>
+          </div>
+        ) : null}
+      </div>
     );
   }
 
   const networkShares = shares.filter((s) => s.is_network);
   const otherShares = shares.filter((s) => !s.is_network);
+  const preferredServers = servers.filter((s) => {
+    const name = s.name.toLowerCase();
+    return name.includes("lemg") || name.includes("nas");
+  });
+  const featuredServers = preferredServers.length > 0 ? preferredServers : servers;
+  const otherServers = preferredServers.length > 0
+    ? servers.filter((s) => !preferredServers.some((preferred) => preferred.url === s.url))
+    : [];
 
   async function selectNas(path: string) {
     setConfig((prev) => (prev ? { ...prev, nas_root: path } : prev));
@@ -140,54 +177,60 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <div className="mx-auto max-w-2xl p-8">
+    <div className="mx-auto max-w-3xl px-8 py-10">
       <GhostButton size="sm" onClick={onBack}>← Home</GhostButton>
-      <h1 className="mt-8 text-2xl font-semibold">Settings</h1>
+      <h1 className="mt-8 text-[28px] font-semibold tracking-[-0.035em]">Settings</h1>
       <p className="mt-1 text-sm text-muted/70">
         Destinations and tools. Dropbox tokens live in the macOS Keychain.
       </p>
 
-      <section className="mt-8 rounded-xl border border-line bg-panel p-5">
-        <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">NAS</h2>
+      <section className="mt-8 rounded-2xl border border-white/[0.06] bg-panel/90 p-6">
+        <h2 className="text-base font-semibold tracking-tight">NAS</h2>
         <p className="mt-2 text-sm text-muted">
-          Finder shows <span className="font-medium text-ink">LEMG_NAS</span> under Network. That is
+          Finder shows <span className="font-medium text-text">LEMG_NAS</span> under Network. That is
           the computer — you still need to open a share folder so it mounts under /Volumes.
         </p>
         <div className="mt-4 grid gap-4">
           <div>
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
+            <p className="mb-2 text-xs font-medium text-muted">
               1. Open the NAS computer
             </p>
             {servers.length === 0 ? (
               <p className="text-sm text-muted">Looking for SMB servers…</p>
             ) : (
               <div className="grid gap-2">
-                {servers.map((s) => (
-                  <button
-                    key={s.url}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => openServer(s)}
-                    className={`rounded-lg border px-3 py-3 text-left text-sm ${
-                      s.name.toUpperCase().includes("NAS")
-                        ? "border-gold/60 bg-panel-2"
-                        : "border-line bg-panel-2"
-                    }`}
-                  >
-                    <p className="font-medium">{s.name}</p>
-                    <p className="mt-1 text-xs text-muted">{s.url} · click to open in Finder</p>
-                  </button>
+                {featuredServers.map((s) => (
+                  <ServerChoice key={s.url} server={s} busy={busy} onOpen={openServer} featured />
                 ))}
+                {otherServers.length > 0 ? (
+                  <details className="mt-1 text-sm">
+                    <summary className="cursor-pointer text-muted hover:text-text">
+                      Other network computers ({otherServers.length})
+                    </summary>
+                    <div className="mt-2 grid gap-2">
+                      {otherServers.map((s) => (
+                        <ServerChoice key={s.url} server={s} busy={busy} onOpen={openServer} />
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
               </div>
             )}
           </div>
 
           <div>
             <div className="mb-2 flex items-center justify-between">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
+              <p className="text-xs font-medium text-muted">
                 2. Pick the mounted share
               </p>
-              <GhostButton onClick={() => refreshNetwork()}>Refresh</GhostButton>
+              <GhostButton
+                onClick={() => {
+                  setMsg(null);
+                  refreshNetwork().catch((e) => setMsg(`Could not refresh network shares: ${String(e)}`));
+                }}
+              >
+                Refresh
+              </GhostButton>
             </div>
             {networkShares.length === 0 ? (
               <div className="rounded-lg border border-dashed border-line px-3 py-4 text-sm text-muted">
@@ -202,8 +245,8 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                     key={s.path}
                     type="button"
                     onClick={() => selectNas(s.path)}
-                    className={`rounded-lg border px-3 py-3 text-left text-sm ${
-                      config.nas_root === s.path ? "border-gold/60 bg-panel-2" : "border-line bg-panel-2"
+                    className={`rounded-xl px-3.5 py-3 text-left text-sm ring-1 ring-inset ${
+                      config.nas_root === s.path ? "bg-gold/[0.055] ring-gold/30" : "bg-panel-2 ring-white/[0.06] hover:bg-white/[0.06]"
                     }`}
                   >
                     <p className="font-medium">{s.name}</p>
@@ -225,7 +268,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                     key={s.path}
                     type="button"
                     onClick={() => selectNas(s.path)}
-                    className="rounded-lg border border-line px-3 py-2 text-left hover:border-gold/40"
+                    className="rounded-xl bg-panel-2 px-3 py-2.5 text-left ring-1 ring-inset ring-white/[0.06] hover:bg-white/[0.06]"
                   >
                     {s.name} <span className="text-xs text-muted">({s.path})</span>
                   </button>
@@ -278,8 +321,8 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
         </div>
       </section>
 
-      <section className="mt-6 rounded-xl border border-line bg-panel p-5">
-        <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">Dropbox</h2>
+      <section className="mt-6 rounded-2xl border border-white/[0.06] bg-panel/90 p-6">
+        <h2 className="text-base font-semibold tracking-tight">Dropbox</h2>
         <div className="mt-4 grid gap-4">
           <Field
             label="Dropbox app key"
@@ -317,7 +360,11 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                   setMsg(probe.connected ? "Dropbox connected." : probe.message);
                 } catch (e) {
                   setMsg(String(e));
-                  setDropboxProbe(await api.testDropbox());
+                  try {
+                    setDropboxProbe(await api.testDropbox());
+                  } catch {
+                    // Keep the original connection error; it is more useful.
+                  }
                 } finally {
                   setBusy(false);
                 }
@@ -326,14 +373,36 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
               {busy ? "Waiting for browser…" : "Connect Dropbox"}
             </GhostButton>
             <GhostButton
+              disabled={busy}
               onClick={async () => {
-                setDropboxProbe(await api.dropboxDisconnect());
-                setMsg("Dropbox disconnected.");
+                setBusy(true);
+                setMsg(null);
+                try {
+                  setDropboxProbe(await api.dropboxDisconnect());
+                  setMsg("Dropbox disconnected.");
+                } catch (e) {
+                  setMsg(`Could not disconnect Dropbox: ${String(e)}`);
+                } finally {
+                  setBusy(false);
+                }
               }}
             >
               Disconnect
             </GhostButton>
-            <GhostButton onClick={async () => setDropboxProbe(await api.testDropbox())}>
+            <GhostButton
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setMsg(null);
+                try {
+                  setDropboxProbe(await api.testDropbox());
+                } catch (e) {
+                  setMsg(`Could not test Dropbox: ${String(e)}`);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
               Test Dropbox
             </GhostButton>
           </div>
@@ -345,7 +414,11 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
         </div>
       </section>
 
-      <section className="mt-6 grid gap-5">
+      <section className="mt-6 grid gap-5 rounded-2xl border border-white/[0.06] bg-panel/90 p-6">
+        <div>
+          <h2 className="text-base font-semibold tracking-tight">Processing & naming</h2>
+          <p className="mt-1 text-sm text-muted">Local staging, media tools, and output naming.</p>
+        </div>
         <Field
           label="Staging root"
           hint="Local disk only. Type a path or pick a local volume below."
@@ -359,7 +432,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
         </Field>
         {otherShares.length > 0 ? (
           <div className="grid gap-2">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
+            <p className="text-xs font-medium text-muted">
               Local volumes for staging
             </p>
             {otherShares.map((s) => (
@@ -372,7 +445,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                     staging_root: `${s.path}/LEMG-Staging`,
                   })
                 }
-                className="rounded-lg border border-line px-3 py-2 text-left text-sm hover:border-gold/40"
+                className="rounded-xl bg-panel-2 px-3.5 py-3 text-left text-sm ring-1 ring-inset ring-white/[0.06] hover:bg-white/[0.06]"
               >
                 Use {s.name}
                 <span className="mt-1 block text-xs text-muted">{s.path}/LEMG-Staging</span>
@@ -397,28 +470,8 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             onChange={(e) => setConfig({ ...config, filename_template: e.target.value })}
           />
         </Field>
-        <Field
-          label="NAS folder template"
-          hint="Tokens: {nas_root} {year} {quarter} {show_name} {session} {type} — e.g. …/2026/Q2/Show/Records/…"
-        >
-          <input
-            className={inputClass()}
-            value={config.nas_folder_template}
-            onChange={(e) => setConfig({ ...config, nas_folder_template: e.target.value })}
-          />
-        </Field>
-        <Field
-          label="Dropbox folder template"
-          hint="Same tokens as NAS. Final exports and Preview stills land under year/quarter."
-        >
-          <input
-            className={inputClass()}
-            value={config.dropbox_folder_template}
-            onChange={(e) => setConfig({ ...config, dropbox_folder_template: e.target.value })}
-          />
-        </Field>
         <div>
-          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
+          <p className="mb-1.5 text-xs font-medium text-text/70">
             Recording types
           </p>
           <p className="mb-2 text-xs text-muted">
@@ -429,7 +482,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             {config.classifications.map((c) => (
               <span
                 key={c.id}
-                className="rounded-md border border-line bg-panel-2 px-2 py-1 text-xs text-text/80"
+                className="rounded-lg bg-panel-2 px-2.5 py-1.5 text-xs text-text/75 ring-1 ring-inset ring-white/[0.05]"
               >
                 {c.label}
               </span>
@@ -442,5 +495,33 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
         </PrimaryButton>
       </section>
     </div>
+  );
+}
+
+function ServerChoice({
+  server,
+  busy,
+  onOpen,
+  featured = false,
+}: {
+  server: NetworkServer;
+  busy: boolean;
+  onOpen: (server: NetworkServer) => void;
+  featured?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={() => onOpen(server)}
+      className={`rounded-xl px-3.5 py-3 text-left text-sm ring-1 ring-inset ${
+        featured
+          ? "bg-gold/[0.055] ring-gold/30 hover:bg-gold/[0.08]"
+          : "bg-panel-2 ring-white/[0.06] hover:bg-white/[0.06]"
+      }`}
+    >
+      <p className="font-medium">{server.name}</p>
+      <p className="mt-1 text-xs text-muted">{server.url} · open in Finder</p>
+    </button>
   );
 }

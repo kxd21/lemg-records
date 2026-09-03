@@ -9,8 +9,58 @@ pub fn open(path: &std::path::Path) -> Result<Connection> {
     conn.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
     conn.execute_batch(include_str!("schema.sql"))?;
     let _ = conn.execute("ALTER TABLE ingests ADD COLUMN selected_prefixes TEXT", []);
+    let _ = conn.execute(
+        "ALTER TABLE ingests ADD COLUMN hidden_from_recent INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
     structure::migrate_show_model(&conn)?;
+    refresh_unconfirmed_classification_hints(&conn)?;
+    crate::services::adaptive_classifier::backfill_confirmed(&conn)?;
     Ok(conn)
+}
+
+fn refresh_unconfirmed_classification_hints(conn: &Connection) -> Result<()> {
+    let rows: Vec<(i64, String, String, Option<String>)> = {
+        let mut stmt = conn.prepare(
+            "SELECT r.id, sf.relative_path, sf.original_filename, r.evidence_json
+             FROM recordings r
+             JOIN source_files sf ON sf.id=r.source_file_id
+             WHERE r.needs_review=1 AND r.classification_origin='hint'",
+        )?;
+        let collected = stmt.query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+        collected
+    };
+    for (recording_id, relative_path, filename, evidence_json) in rows {
+        let Some((classification, reason)) =
+            crate::recorders::classify_from_name(&format!("{relative_path} {filename}"))
+        else {
+            continue;
+        };
+        let mut evidence: Vec<Evidence> = evidence_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str(json).ok())
+            .unwrap_or_default();
+        evidence.retain(|item| {
+            !matches!(
+                item.kind.as_str(),
+                "filename" | "channel" | "atem_input" | "atem_program" | "refreshed_hint"
+            )
+        });
+        evidence.push(Evidence {
+            kind: "refreshed_hint".into(),
+            detail: format!("{reason} → {classification} (updated classifier; confirm before transcode)"),
+        });
+        conn.execute(
+            "UPDATE recordings
+             SET classification=?1, role=?1, confidence=0.65, evidence_json=?2
+             WHERE id=?3 AND needs_review=1 AND classification_origin='hint'",
+            params![classification, serde_json::to_string(&evidence)?, recording_id],
+        )?;
+    }
+    Ok(())
 }
 
 pub fn now() -> String {
@@ -431,11 +481,12 @@ pub fn insert_recording(
     confidence: Option<f64>,
     evidence_json: &str,
     device_id: Option<i64>,
+    classification_origin: &str,
 ) -> Result<i64> {
     conn.execute(
         "INSERT INTO recordings (ingest_id, session_id, source_file_id, classification, role, confidence, needs_review, classification_origin, evidence_json, device_id)
-         VALUES (?1,?2,?3,?4,?4,?5,1,'hint',?6,?7)",
-        params![ingest_id, session_id, source_file_id, classification, confidence, evidence_json, device_id],
+         VALUES (?1,?2,?3,?4,?4,?5,1,?6,?7,?8)",
+        params![ingest_id, session_id, source_file_id, classification, confidence, classification_origin, evidence_json, device_id],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -446,6 +497,23 @@ pub fn lookup_device_profile(
     serial: Option<&str>,
     channel: Option<&str>,
 ) -> Result<Option<String>> {
+    if serial.is_some() || channel.is_some() {
+        if let Some(mapped) = conn
+            .query_row(
+                "SELECT mapped_classification FROM device_profiles
+                 WHERE recorder_type=?1
+                   AND COALESCE(serial, '')=COALESCE(?2, '')
+                   AND COALESCE(channel, '')=COALESCE(?3, '')
+                   AND remembered=1
+                 ORDER BY id DESC LIMIT 1",
+                params![recorder_type, serial, channel],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(Some(mapped));
+        }
+    }
     if let (Some(s), Some(c)) = (serial, channel) {
         if let Some(mapped) = conn
             .query_row(
@@ -484,6 +552,15 @@ pub fn remember_profile(
     mapped: &str,
     confirmed_by: Option<&str>,
 ) -> Result<()> {
+    // SQLite UNIQUE indexes treat NULL values as distinct, so replace the
+    // logical identity explicitly before saving the latest technician choice.
+    conn.execute(
+        "DELETE FROM device_profiles
+         WHERE recorder_type=?1
+           AND COALESCE(serial, '')=COALESCE(?2, '')
+           AND COALESCE(channel, '')=COALESCE(?3, '')",
+        params![recorder_type, serial, channel],
+    )?;
     conn.execute(
         "INSERT INTO device_profiles (recorder_type, serial, channel, mapped_classification, remembered, confirmed_by, confirmed_at)
          VALUES (?1,?2,?3,?4,1,?5,?6)",
@@ -851,24 +928,16 @@ pub fn task_id(conn: &Connection, recording_id: i64, stage: &str) -> Result<i64>
     )?)
 }
 
-/// Remove completed ingests (Delivered) and their related data from the database.
+/// Hide successful ingests from the Recent list without deleting operational history.
+/// Failed ingests are intentionally retained so they can still be inspected or retried.
 pub fn clear_recent_ingests(conn: &Connection) -> Result<u64> {
-    let ids: Vec<i64> = conn
-        .prepare("SELECT id FROM ingests WHERE status = 'Delivered'")?
-        .query_map([], |r| r.get(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    if ids.is_empty() {
-        return Ok(0);
-    }
-    let placeholders: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
-    let in_clause = placeholders.join(",");
-    conn.execute_batch(&format!(
-        "DELETE FROM pipeline_tasks WHERE ingest_id IN ({in_clause});
-         DELETE FROM recordings WHERE ingest_id IN ({in_clause});
-         DELETE FROM source_files WHERE ingest_id IN ({in_clause});
-         DELETE FROM ingests WHERE id IN ({in_clause});"
-    ))?;
-    Ok(ids.len() as u64)
+    let changed = conn.execute(
+        "UPDATE ingests
+         SET hidden_from_recent = 1
+         WHERE status = 'Delivered' AND hidden_from_recent = 0",
+        [],
+    )?;
+    Ok(changed as u64)
 }
 
 pub fn active_ingest_ids(conn: &Connection) -> Result<Vec<i64>> {
@@ -892,6 +961,7 @@ pub fn load_recordings(conn: &Connection, ingest_id: i64) -> Result<Vec<Recordin
         "SELECT r.id, r.source_file_id, sf.original_filename, sf.original_path, sf.relative_path,
                 sf.duration_ms, sf.codec, sf.width, sf.height, sf.fps, sf.size_bytes,
                 sf.audio_channels, sf.audio_codec, sf.probe_json,
+                sf.file_created_at, sf.file_modified_at, sf.timecode,
                 sf.recorder_type, sf.recorder_serial, sf.recorder_channel,
                 r.classification, r.confidence, r.needs_review, r.classification_origin, r.evidence_json,
                 r.sequence_index, r.output_stem, o.filename, o.sha256,
@@ -907,22 +977,29 @@ pub fn load_recordings(conn: &Connection, ingest_id: i64) -> Result<Vec<Recordin
     )?;
     let rows = stmt.query_map(params![ingest_id], |row| {
         let probe_json: Option<String> = row.get(13)?;
-        let is_interlaced = probe_json
+        let parsed_metadata = probe_json
             .as_deref()
             .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
-            .and_then(|v| {
-                v.get("streams")
-                    .and_then(|s| s.as_array())
-                    .and_then(|arr| {
-                        arr.iter()
-                            .find(|s| s.get("codec_type").and_then(|x| x.as_str()) == Some("video"))
-                    })
-                    .and_then(|s| s.get("field_order"))
-                    .and_then(|x| x.as_str())
-                    .map(crate::pipeline::verification_engine::is_interlaced_order)
-            })
+            .map(crate::services::metadata_extractor::parse_probe);
+        let is_interlaced = parsed_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.field_order.as_deref())
+            .map(crate::pipeline::verification_engine::is_interlaced_order)
             .unwrap_or(false);
-        let evidence_json: Option<String> = row.get(21)?;
+        let embedded_recorded_at = parsed_metadata.and_then(|metadata| metadata.recorded_at);
+        let file_created_at: Option<String> = row.get(14)?;
+        let file_modified_at: Option<String> = row.get(15)?;
+        let source_timecode: Option<String> = row.get(16)?;
+        let (recorded_at, recorded_at_source) = if let Some(value) = embedded_recorded_at {
+            (Some(value), Some("Embedded camera metadata".to_string()))
+        } else if let Some(value) = file_created_at {
+            (Some(value), Some("File creation time".to_string()))
+        } else if let Some(value) = file_modified_at {
+            (Some(value), Some("File modified time".to_string()))
+        } else {
+            (None, None)
+        };
+        let evidence_json: Option<String> = row.get(24)?;
         let evidence: Vec<Evidence> = evidence_json
             .as_deref()
             .and_then(|s| serde_json::from_str(s).ok())
@@ -942,23 +1019,26 @@ pub fn load_recordings(conn: &Connection, ingest_id: i64) -> Result<Vec<Recordin
                 audio_channels: row.get(11)?,
                 audio_codec: row.get(12)?,
                 is_interlaced,
-                recorder_type: row.get(14)?,
+                recorded_at,
+                recorded_at_source,
+                source_timecode,
+                recorder_type: row.get(17)?,
                 recorder_label: None,
-                recorder_serial: row.get(15)?,
-                recorder_channel: row.get(16)?,
-                classification: row.get(17)?,
-                confidence: row.get(18)?,
-                needs_review: row.get::<_, i64>(19)? != 0,
-                classification_origin: row.get(20)?,
+                recorder_serial: row.get(18)?,
+                recorder_channel: row.get(19)?,
+                classification: row.get(20)?,
+                confidence: row.get(21)?,
+                needs_review: row.get::<_, i64>(22)? != 0,
+                classification_origin: row.get(23)?,
                 evidence,
-                sequence_index: row.get(22)?,
-                output_stem: row.get(23)?,
-                output_filename: row.get(24)?,
-                sha256: row.get(25)?,
-                session_id: row.get(26)?,
-                session_title: row.get(27)?,
-                room_name: row.get(28)?,
-                day_date: row.get(29)?,
+                sequence_index: row.get(25)?,
+                output_stem: row.get(26)?,
+                output_filename: row.get(27)?,
+                sha256: row.get(28)?,
+                session_id: row.get(29)?,
+                session_title: row.get(30)?,
+                room_name: row.get(31)?,
+                day_date: row.get(32)?,
                 overall_status: String::new(),
                 transcode: TaskView {
                     id: None,

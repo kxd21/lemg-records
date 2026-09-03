@@ -17,6 +17,7 @@ pub struct MediaMetadata {
     pub audio_sample_rate: Option<i64>,
     pub field_order: Option<String>,
     pub timecode: Option<String>,
+    pub recorded_at: Option<String>,
     pub tags: serde_json::Map<String, Value>,
     pub format_name: Option<String>,
     pub raw: Value,
@@ -86,6 +87,15 @@ pub fn parse_probe(raw: Value) -> MediaMetadata {
                 .or_else(|| a.get("sample_rate").and_then(|x| x.as_i64()));
         }
     }
+    meta.recorded_at = tag_lookup(
+        &meta.tags,
+        &[
+            "creation_time",
+            "com.apple.quicktime.creationdate",
+            "date_recorded",
+            "recorded_date",
+        ],
+    );
     meta
 }
 
@@ -122,11 +132,16 @@ fn merge_tags(into: &mut serde_json::Map<String, Value>, from: &serde_json::Map<
 fn tag_lookup(tags: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
     for key in keys {
         if let Some(v) = tags.get(*key).and_then(|x| x.as_str()) {
-            return Some(v.to_string());
+            let value = v.trim();
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
         }
         for (k, v) in tags {
             if k.eq_ignore_ascii_case(key) {
-                return v.as_str().map(|s| s.to_string());
+                if let Some(value) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    return Some(value.to_string());
+                }
             }
         }
     }
@@ -158,4 +173,33 @@ pub fn tags_blob(meta: &MediaMetadata) -> String {
         s.push('\n');
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn extracts_recording_time_and_timecode_from_probe_tags() {
+        let metadata = parse_probe(json!({
+            "format": {
+                "tags": {
+                    "creation_time": "2026-09-03T18:42:11.000000Z"
+                }
+            },
+            "streams": [{
+                "codec_type": "video",
+                "tags": {
+                    "timecode": "14:42:11;00"
+                }
+            }]
+        }));
+
+        assert_eq!(
+            metadata.recorded_at.as_deref(),
+            Some("2026-09-03T18:42:11.000000Z")
+        );
+        assert_eq!(metadata.timecode.as_deref(), Some("14:42:11;00"));
+    }
 }

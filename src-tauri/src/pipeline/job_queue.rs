@@ -925,6 +925,7 @@ pub fn analyze_ingest(state: &Arc<AppState>, ingest_id: i64) -> anyhow::Result<(
         }
         let mut classification: Option<String> = None;
         let mut confidence = 0.35f64;
+        let mut classification_origin = "hint";
         let (rec_type, rec_serial, rec_channel) = if let Some(d) = detected {
             (Some(d.recorder_type.clone()), d.serial.clone(), d.channel.clone())
         } else {
@@ -935,9 +936,42 @@ pub fn analyze_ingest(state: &Arc<AppState>, ingest_id: i64) -> anyhow::Result<(
             if let Some(mapped) = db::lookup_device_profile(&db, rt, serial, channel)? {
                 classification = Some(mapped.clone());
                 confidence = 0.94;
+                classification_origin = "profile";
                 evidence.push(crate::models::Evidence {
                     kind: "profile".into(),
                     detail: format!("Saved device profile maps this recorder to {mapped}"),
+                });
+            }
+        }
+        if classification.is_none() {
+            let learned = {
+                let db = state.db.lock();
+                crate::services::adaptive_classifier::suggest(
+                    &db,
+                    &crate::services::adaptive_classifier::LearningContext {
+                        relative_path: &file.relative,
+                        filename: ctx.filename,
+                        recorder_type: rec_type.as_deref(),
+                        recorder_serial: rec_serial.as_deref(),
+                        recorder_channel: rec_channel.as_deref(),
+                    },
+                )?
+            };
+            if let Some(learned) = learned {
+                classification = Some(learned.classification.clone());
+                confidence = learned.confidence;
+                classification_origin = "learned";
+                let reasons = if learned.reasons.is_empty() {
+                    "matching prior corrections".to_string()
+                } else {
+                    learned.reasons.join(", ")
+                };
+                evidence.push(crate::models::Evidence {
+                    kind: "learned".into(),
+                    detail: format!(
+                        "Learned from {} confirmed similar files ({reasons}) → {}",
+                        learned.support, learned.classification
+                    ),
                 });
             }
         }
@@ -994,6 +1028,7 @@ pub fn analyze_ingest(state: &Arc<AppState>, ingest_id: i64) -> anyhow::Result<(
             Some(confidence),
             &evidence_json,
             device_id,
+            classification_origin,
         )?;
         db::structure::insert_segment(
             &db,

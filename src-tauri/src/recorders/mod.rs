@@ -47,61 +47,61 @@ pub fn tags_contain(meta: &MediaMetadata, needles: &[&str]) -> bool {
 }
 
 pub fn classify_from_name(text: &str) -> Option<(String, String)> {
-    let t = text.to_lowercase();
-    if t.contains("gfx") || t.contains("graphic") || t.contains("slides") || t.contains("keynote") || t.contains("powerpoint")
-    {
+    let words = normalized_words(text);
+    if has_any(&words, &["gfx", "graphic", "graphics", "slides", "keynote", "powerpoint", "ppt", "presentation"]) {
         return Some(("GFX".into(), "Filename or folder suggests GFX".into()));
     }
-    if t.contains("program") || t.contains("pgm") || t.contains("switcher") || t.contains("program out")
-    {
+    if has_any(&words, &["program", "pgm", "switcher"]) {
         return Some(("PGM".into(), "Filename or folder suggests PGM / program switch".into()));
     }
-    if t.contains("_iso") || t.contains("iso ") || t.contains("/iso") || t.contains(" iso") || t.contains("video iso")
-    {
-        return Some(("ISO".into(), "Filename or folder suggests ISO".into()));
+    if has_any(&words, &["multiview", "multiviewer", "quadview", "quad"] ) {
+        return Some(("MULTIVIEW".into(), "Filename or folder suggests multiview".into()));
     }
-    for (n, id) in [
-        ("cam 12", "CAM12"),
-        ("cam12", "CAM12"),
-        ("cam 11", "CAM11"),
-        ("cam11", "CAM11"),
-        ("cam 10", "CAM10"),
-        ("cam10", "CAM10"),
-        ("camera 8", "CAM08"),
-        ("cam 8", "CAM08"),
-        ("cam8", "CAM08"),
-        ("camera 7", "CAM07"),
-        ("cam 7", "CAM07"),
-        ("cam7", "CAM07"),
-        ("camera 6", "CAM06"),
-        ("cam 6", "CAM06"),
-        ("cam6", "CAM06"),
-        ("camera 5", "CAM05"),
-        ("cam 5", "CAM05"),
-        ("cam5", "CAM05"),
-        ("camera 4", "CAM04"),
-        ("cam 4", "CAM04"),
-        ("cam4", "CAM04"),
-        ("input 4", "CAM04"),
-        ("channel 4", "CAM04"),
-        ("camera 3", "CAM03"),
-        ("cam 3", "CAM03"),
-        ("cam3", "CAM03"),
-        ("input 3", "CAM03"),
-        ("channel 3", "CAM03"),
-        ("camera 2", "CAM02"),
-        ("cam 2", "CAM02"),
-        ("cam2", "CAM02"),
-        ("input 2", "CAM02"),
-        ("channel 2", "CAM02"),
-        ("camera 1", "CAM01"),
-        ("cam 1", "CAM01"),
-        ("cam1", "CAM01"),
-        ("input 1", "CAM01"),
-        ("channel 1", "CAM01"),
-    ] {
-        if t.contains(n) {
-            return Some((id.into(), format!("Name contains '{n}'")));
+    if has_any(&words, &["audio", "mix", "sound", "boardmix"]) {
+        return Some(("AUDIO".into(), "Filename or folder suggests an audio feed".into()));
+    }
+    if has_any(&words, &["slate", "clapper"]) {
+        return Some(("SLATE".into(), "Filename or folder suggests a slate".into()));
+    }
+    if has_any(&words, &["wide", "roomwide", "stagewide"]) {
+        return Some(("WIDE".into(), "Filename or folder suggests a wide camera".into()));
+    }
+    if let Some(n) = camera_number(&words) {
+        let id = format!("CAM{n:02}");
+        return Some((id, format!("Filename or folder identifies camera {n}")));
+    }
+    // ISO is deliberately last: a broad folder such as "Video ISO Files" must
+    // not override a specific CAM 2, GFX, or PGM filename inside that folder.
+    if has_any(&words, &["iso", "isolated"]) {
+        return Some(("ISO".into(), "Filename or folder suggests an isolated feed".into()));
+    }
+    None
+}
+
+fn normalized_words(text: &str) -> Vec<String> {
+    text.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn has_any(words: &[String], candidates: &[&str]) -> bool {
+    words.iter().any(|word| candidates.iter().any(|candidate| word == candidate))
+}
+
+fn camera_number(words: &[String]) -> Option<u32> {
+    const PREFIXES: &[&str] = &["camera", "cam", "input", "channel", "ch"];
+    for (index, word) in words.iter().enumerate() {
+        for prefix in PREFIXES {
+            let value = if word == prefix {
+                words.get(index + 1).and_then(|next| next.parse::<u32>().ok())
+            } else {
+                word.strip_prefix(prefix).and_then(|rest| rest.parse::<u32>().ok())
+            };
+            if let Some(n @ 1..=12) = value {
+                return Some(n);
+            }
         }
     }
     None
@@ -126,4 +126,34 @@ pub fn detect_best(ctx: &ProbeContext<'_>) -> (Option<RecorderMatch>, Vec<Eviden
     }
     let generic = generic::GenericRecorderAdapter;
     (None, generic.classification_hints(ctx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::classify_from_name;
+
+    #[test]
+    fn specific_roles_win_over_an_iso_parent_folder() {
+        let root = "Breakouts/Video ISO Files";
+        assert_eq!(
+            classify_from_name(&format!("{root}/Session CAM 2.mp4")).map(|hint| hint.0),
+            Some("CAM02".into())
+        );
+        assert_eq!(
+            classify_from_name(&format!("{root}/Session PGM.mp4")).map(|hint| hint.0),
+            Some("PGM".into())
+        );
+        assert_eq!(
+            classify_from_name(&format!("{root}/Session GFX.mp4")).map(|hint| hint.0),
+            Some("GFX".into())
+        );
+    }
+
+    #[test]
+    fn recorder_channel_filenames_map_to_camera_roles() {
+        assert_eq!(
+            classify_from_name("AJA/Clip_ch3_0007_0001_bak.mp4").map(|hint| hint.0),
+            Some("CAM03".into())
+        );
+    }
 }

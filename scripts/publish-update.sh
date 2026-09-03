@@ -43,12 +43,43 @@ echo ""
 echo "▸ Building..."
 export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/lemg-records.key)"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
-npx tauri build
+# Unmount leftover DMG volumes from a previous failed bundle
+for m in /Volumes/LEMG*; do
+  [ -d "$m" ] && hdiutil detach "$m" -force >/dev/null 2>&1 || true
+done
+
+if ! npx tauri build; then
+  echo "WARN: tauri build failed (often DMG). Continuing if .app exists…"
+fi
 
 BUNDLE_DIR="src-tauri/target/release/bundle"
+APP="$BUNDLE_DIR/macos/LEMG Records.app"
 TAR_GZ="$BUNDLE_DIR/macos/LEMG Records.app.tar.gz"
 SIG_FILE="$BUNDLE_DIR/macos/LEMG Records.app.tar.gz.sig"
 DMG="$BUNDLE_DIR/dmg/LEMG Records_${VERSION}_aarch64.dmg"
+
+if [ ! -d "$APP" ]; then
+  echo "ERROR: $APP not found. Build failed."
+  exit 1
+fi
+
+if [ ! -f "$TAR_GZ" ]; then
+  echo "▸ Creating updater archive…"
+  (cd "$BUNDLE_DIR/macos" && tar -czf "LEMG Records.app.tar.gz" "LEMG Records.app")
+fi
+
+if [ ! -f "$SIG_FILE" ]; then
+  echo "▸ Signing updater archive…"
+  npx tauri signer sign "$TAR_GZ" -p ""
+fi
+
+if [ ! -f "$DMG" ]; then
+  echo "▸ Creating DMG fallback…"
+  mkdir -p "$BUNDLE_DIR/dmg"
+  FALLBACK_DMG="$BUNDLE_DIR/dmg/LEMG.Records_${VERSION}_aarch64.dmg"
+  hdiutil create -volname "LEMG Records" -srcfolder "$APP" -ov -format UDZO "$FALLBACK_DMG"
+  DMG="$FALLBACK_DMG"
+fi
 
 if [ ! -f "$TAR_GZ" ] || [ ! -f "$SIG_FILE" ]; then
   echo "ERROR: Update artifacts not found. Build may have failed."
@@ -65,7 +96,7 @@ LATEST_JSON="$ROOT/latest.json"
 cat > "$LATEST_JSON" <<EOF
 {
   "version": "${VERSION}",
-  "notes": "LEMG Records v${VERSION}",
+  "notes": "LEMG Records v${VERSION} — Clear Recents, Home stays put, faster compression.",
   "pub_date": "${PUB_DATE}",
   "platforms": {
     "darwin-aarch64": {
@@ -102,7 +133,7 @@ if gh release view "$TAG" &>/dev/null; then
 else
   gh release create "$TAG" \
     --title "LEMG Records ${TAG}" \
-    --notes "LEMG Records v${VERSION}" \
+    --notes "Clear Recents now works. Home stays on Home during transfers. Faster compression and UI refinements." \
     --latest \
     "$UPLOAD_TAR" \
     "$UPLOAD_SIG" \

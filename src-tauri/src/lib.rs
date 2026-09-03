@@ -17,28 +17,20 @@ use crate::state::AppState;
 use tauri::Manager;
 
 pub fn human_bytes(n: u64) -> String {
-    const K: f64 = 1024.0;
-    let n = n as f64;
-    if n >= K * K * K {
-        format!("{:.2} TB", n / (K * K * K))
-    } else if n >= K * K {
-        format!("{:.2} GB", n / (K * K))
-    } else if n >= K {
-        format!("{:.1} GB", n / (K * K)).replace(" GB", " MB") // keep simple
-    } else {
-        format!("{n:.0} B")
-    }
+    format_bytes(n)
 }
 
 fn format_bytes(n: u64) -> String {
     const K: f64 = 1024.0;
     let x = n as f64;
-    if x >= K * K * K {
-        format!("{:.2} TB", x / (K * K * K))
-    } else if x >= K * K {
-        format!("{:.2} GB", x / (K * K))
+    if x >= K.powi(4) {
+        format!("{:.2} TB", x / K.powi(4))
+    } else if x >= K.powi(3) {
+        format!("{:.2} GB", x / K.powi(3))
+    } else if x >= K.powi(2) {
+        format!("{:.2} MB", x / K.powi(2))
     } else if x >= K {
-        format!("{:.0} MB", x / K)
+        format!("{:.0} KB", x / K)
     } else {
         format!("{n} B")
     }
@@ -46,6 +38,20 @@ fn format_bytes(n: u64) -> String {
 
 pub fn human_bytes_pub(n: u64) -> String {
     format_bytes(n)
+}
+
+#[cfg(test)]
+mod formatting_tests {
+    use super::format_bytes;
+
+    #[test]
+    fn formats_byte_units_at_their_real_thresholds() {
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1024), "1 KB");
+        assert_eq!(format_bytes(1024_u64.pow(2)), "1.00 MB");
+        assert_eq!(format_bytes(1024_u64.pow(3)), "1.00 GB");
+        assert_eq!(format_bytes(1024_u64.pow(4)), "1.00 TB");
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -105,6 +111,7 @@ pub fn run() {
             commands::cancel_recording,
             commands::retry_task,
             commands::preview_frames,
+            commands::preview_volume_file,
             commands::dropbox_status,
             commands::dropbox_connect,
             commands::dropbox_disconnect,

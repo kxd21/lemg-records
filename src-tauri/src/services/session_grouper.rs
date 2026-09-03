@@ -31,6 +31,11 @@ pub fn group_by_top_folder(files: &[FoundMedia]) -> Vec<DriveSession> {
                 id.clone()
             };
             let bytes = group.iter().map(|f| f.size_bytes).sum();
+            let sample_paths: Vec<String> = group
+                .iter()
+                .map(|f| f.relative.clone())
+                .take(8)
+                .collect();
             let sample_names = group
                 .iter()
                 .filter_map(|f| {
@@ -39,14 +44,22 @@ pub fn group_by_top_folder(files: &[FoundMedia]) -> Vec<DriveSession> {
                         .and_then(|n| n.to_str())
                         .map(|s| s.to_string())
                 })
-                .take(4)
+                .take(8)
                 .collect();
+            let mut media_times: Vec<String> = group
+                .iter()
+                .filter_map(|f| f.created.as_ref().or(f.modified.as_ref()).cloned())
+                .collect();
+            media_times.sort();
             DriveSession {
                 id,
                 label,
                 file_count: group.len() as u64,
                 bytes,
                 sample_names,
+                sample_paths,
+                first_media_at: media_times.first().cloned(),
+                last_media_at: media_times.last().cloned(),
                 already_ingested: false,
                 previous_show_name: None,
             }

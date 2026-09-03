@@ -22,6 +22,14 @@ export function groupRecordings(recordings: RecordingDetail[]): RecordingGroup[]
     }
     group.recordings.push(r);
   }
+  for (const group of map.values()) {
+    group.recordings.sort((a, b) => {
+      const aTime = recordingTime(a.recorded_at);
+      const bTime = recordingTime(b.recorded_at);
+      if (aTime !== bTime) return aTime - bTime;
+      return a.original_filename.localeCompare(b.original_filename, undefined, { numeric: true });
+    });
+  }
   return [...map.values()].sort((a, b) => {
     const d = a.dayLabel.localeCompare(b.dayLabel);
     if (d) return d;
@@ -29,6 +37,12 @@ export function groupRecordings(recordings: RecordingDetail[]): RecordingGroup[]
     if (r) return r;
     return a.sessionTitle.localeCompare(b.sessionTitle);
   });
+}
+
+function recordingTime(value: string | null | undefined): number {
+  if (!value) return Number.MAX_SAFE_INTEGER;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? Number.MAX_SAFE_INTEGER : parsed;
 }
 
 function dayHeading(dayDate: string | null | undefined, sessionTitle: string | null | undefined): string {

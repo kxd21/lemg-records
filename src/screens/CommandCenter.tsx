@@ -86,24 +86,24 @@ export function CommandCenterScreen({
   ];
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-5 px-6 py-8">
+    <div className="mx-auto flex max-w-5xl flex-col gap-7 px-8 py-10">
       {/* Header */}
       <header>
         <GhostButton size="sm" onClick={onBack}>← Home</GhostButton>
-        <h1 className="mt-4 text-2xl font-semibold tracking-tight">Command Center</h1>
-        <p className="mt-1 text-sm text-muted/70">Drives, files, and delivery destinations.</p>
+        <h1 className="mt-5 text-[28px] font-semibold tracking-[-0.035em]">Operations</h1>
+        <p className="mt-1 text-sm text-muted">Drives, files, and delivery destinations in one place.</p>
       </header>
 
       {/* Tab bar */}
-      <nav className="flex gap-0.5 rounded-lg border border-line bg-panel p-0.5">
+      <nav className="flex w-fit gap-1 rounded-xl bg-white/[0.035] p-1 ring-1 ring-inset ring-white/[0.05]" aria-label="Operations views">
         {tabs.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-all ${
+            className={`rounded-lg px-4 py-2 text-sm font-medium ${
               tab === t.id
-                ? "bg-gold text-ink shadow-sm shadow-gold/20"
-                : "text-muted hover:text-text"
+                ? "bg-white/[0.09] text-text shadow-sm"
+                : "text-muted hover:bg-white/[0.04] hover:text-text"
             }`}
           >
             {t.label}
@@ -111,7 +111,7 @@ export function CommandCenterScreen({
         ))}
       </nav>
 
-      <UpdateBanner />
+      <UpdateBanner compact />
 
       {msg ? (
         <div className="rounded-lg border border-line bg-panel px-4 py-2 text-sm text-muted">
@@ -131,7 +131,7 @@ export function CommandCenterScreen({
                 {sourceVolumes.map((v) => (
                   <div
                     key={v.mount_path}
-                    className="flex items-center justify-between rounded-xl border border-line bg-panel px-4 py-3"
+                    className="flex items-center justify-between rounded-2xl bg-panel px-4 py-3.5 ring-1 ring-inset ring-white/[0.06]"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
@@ -161,11 +161,10 @@ export function CommandCenterScreen({
                 {networkShares.map((s) => (
                   <div
                     key={s.path}
-                    className="flex items-center justify-between rounded-lg border border-line bg-panel px-4 py-3"
+                    className="flex items-center justify-between rounded-2xl bg-panel px-4 py-3.5 ring-1 ring-inset ring-white/[0.06]"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-lg">🗄️</span>
                         <p className="font-medium">{s.name}</p>
                         <StatusPill status="Mounted" />
                       </div>
@@ -206,9 +205,8 @@ export function CommandCenterScreen({
                         setBusy(false);
                       }
                     }}
-                    className="flex items-center gap-3 rounded-lg border border-line bg-panel px-4 py-3 text-left hover:border-gold/60"
+                    className="flex items-center gap-3 rounded-2xl bg-panel px-4 py-3.5 text-left ring-1 ring-inset ring-white/[0.06] hover:bg-panel-2 hover:ring-gold/25"
                   >
-                    <span className="text-lg">🖥️</span>
                     <div>
                       <p className="font-medium">{s.name}</p>
                       <p className="text-xs text-muted">{s.url} · click to open</p>
@@ -226,9 +224,8 @@ export function CommandCenterScreen({
                 {localDrives.map((s) => (
                   <div
                     key={s.path}
-                    className="flex items-center gap-3 rounded-lg border border-line bg-panel px-4 py-2.5 text-sm"
+                    className="flex items-center gap-3 rounded-2xl bg-panel px-4 py-3 text-sm ring-1 ring-inset ring-white/[0.06]"
                   >
-                    <span className="text-muted">💿</span>
                     <div>
                       <p className="font-medium">{s.name}</p>
                       <p className="text-xs text-muted">{s.path} · {s.protocol}</p>
@@ -250,7 +247,7 @@ export function CommandCenterScreen({
             ingests.map((d) => (
               <div
                 key={d.ingest.id}
-                className="rounded-xl border border-line bg-panel"
+                className="overflow-hidden rounded-2xl bg-panel ring-1 ring-inset ring-white/[0.06]"
               >
                 {/* Ingest header */}
                 <button
@@ -325,10 +322,9 @@ export function CommandCenterScreen({
         <div className="grid gap-5">
           {/* NAS */}
           <Section title="NAS">
-            <div className="rounded-lg border border-line bg-panel p-4">
+            <div className="rounded-2xl bg-panel p-5 ring-1 ring-inset ring-white/[0.06]">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="text-lg">🗄️</span>
                   <div>
                     <p className="font-medium">
                       {home.nas_configured ? "Configured" : "Not configured"}
@@ -385,10 +381,9 @@ export function CommandCenterScreen({
 
           {/* Dropbox */}
           <Section title="Dropbox">
-            <div className="rounded-lg border border-line bg-panel p-4">
+            <div className="rounded-2xl bg-panel p-5 ring-1 ring-inset ring-white/[0.06]">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="text-lg">☁️</span>
                   <div>
                     <p className="font-medium">
                       {dropboxProbe?.connected
@@ -446,9 +441,8 @@ export function CommandCenterScreen({
 
           {/* Staging */}
           <Section title="Staging">
-            <div className="rounded-lg border border-line bg-panel p-4">
+            <div className="rounded-2xl bg-panel p-5 ring-1 ring-inset ring-white/[0.06]">
               <div className="flex items-center gap-2">
-                <span className="text-lg">📁</span>
                 <div>
                   <p className="font-medium">Local staging area</p>
                   <p className="text-xs text-muted">

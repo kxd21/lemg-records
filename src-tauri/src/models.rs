@@ -50,6 +50,10 @@ pub struct DriveSession {
     pub file_count: u64,
     pub bytes: u64,
     pub sample_names: Vec<String>,
+    #[serde(default)]
+    pub sample_paths: Vec<String>,
+    pub first_media_at: Option<String>,
+    pub last_media_at: Option<String>,
     pub already_ingested: bool,
     pub previous_show_name: Option<String>,
 }
@@ -238,6 +242,9 @@ pub struct RecordingDetail {
     pub audio_channels: Option<i64>,
     pub audio_codec: Option<String>,
     pub is_interlaced: bool,
+    pub recorded_at: Option<String>,
+    pub recorded_at_source: Option<String>,
+    pub source_timecode: Option<String>,
     pub recorder_type: Option<String>,
     pub recorder_label: Option<String>,
     pub recorder_serial: Option<String>,

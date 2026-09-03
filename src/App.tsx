@@ -66,6 +66,10 @@ function viewForStatus(status: string, detail?: IngestDetail | null): View {
   return "home";
 }
 
+function messageFrom(error: unknown): string {
+  return String(error).replace(/^Error:\s*/, "");
+}
+
 export default function App() {
   const [view, setView] = useState<View>("home");
   const [home, setHome] = useState<HomeState | null>(null);
@@ -78,11 +82,18 @@ export default function App() {
   const [duplicate, setDuplicate] = useState<DuplicateWarning | null>(null);
   const [selectedPrefixes, setSelectedPrefixes] = useState<string[]>([]);
   const [showHealth, setShowHealth] = useState<ShowHealth | null>(null);
+  const [homeError, setHomeError] = useState<string | null>(null);
 
   const refreshHome = useCallback(async () => {
-    const h = await api.home();
-    setHome(h);
-    return h;
+    try {
+      const h = await api.home();
+      setHome(h);
+      setHomeError(null);
+      return h;
+    } catch (e) {
+      setHomeError(`Could not refresh system status: ${messageFrom(e)}`);
+      throw e;
+    }
   }, []);
 
   const refreshIngest = useCallback(async (id: number, opts?: { open?: boolean }) => {
@@ -100,13 +111,16 @@ export default function App() {
   }, []);
 
   const goHome = useCallback(() => {
+    setError(null);
     setView("home");
     refreshHome().catch(() => undefined);
   }, [refreshHome]);
 
   useEffect(() => {
-    refreshHome().catch((e) => setError(String(e)));
-    api.classifications().then(setTypes);
+    refreshHome().catch(() => undefined);
+    api.classifications().then(setTypes).catch((e) => {
+      setError(`Could not load recording types: ${messageFrom(e)}`);
+    });
     const timer = setInterval(() => {
       if (view === "home" || view === "detect") refreshHome().catch(() => undefined);
     }, 2500);
@@ -138,6 +152,7 @@ export default function App() {
   }, [detail, view, refreshIngest]);
 
   async function selectVolume(v: DetectedVolume) {
+    setError(null);
     setVolume(v);
     setView("detect");
     setInspecting(true);
@@ -145,6 +160,8 @@ export default function App() {
       const full = await api.inspectVolume(v.mount_path);
       setVolume(full);
       setDuplicate(full.duplicate ?? null);
+    } catch (e) {
+      setError(`Could not inspect this volume: ${messageFrom(e)}`);
     } finally {
       setInspecting(false);
     }
@@ -156,7 +173,10 @@ export default function App() {
         home={home}
         onBack={goHome}
         onOpenIngest={(id) => {
-          refreshIngest(id, { open: true }).catch((e) => setError(String(e)));
+          refreshIngest(id, { open: true }).catch((e) => {
+            setHomeError(`Could not open this ingest: ${messageFrom(e)}`);
+            setView("home");
+          });
         }}
       />
     );
@@ -171,6 +191,7 @@ export default function App() {
       <MediaDetectedScreen
         volume={volume}
         inspecting={inspecting}
+        error={error}
         onBack={goHome}
         onStart={(prefixes) => {
           setSelectedPrefixes(prefixes);
@@ -185,7 +206,7 @@ export default function App() {
       <ShowInfoScreen
         volume={volume}
         duplicate={duplicate}
-        selectedCount={selectedPrefixes.length}
+        selectedSessions={(volume.sessions || []).filter((session) => selectedPrefixes.includes(session.id))}
         error={error}
         busy={busy}
         onBack={() => setView("detect")}
@@ -246,11 +267,26 @@ export default function App() {
         error={error}
         busy={busy}
         onChangeType={async (id, classification, remember) => {
-          await api.updateClassification(id, classification, remember);
-          api.classifications().then(setTypes);
-          await refreshIngest(detail.ingest.id);
+          setError(null);
+          try {
+            await api.updateClassification(id, classification, remember);
+            setTypes(await api.classifications());
+            await refreshIngest(detail.ingest.id);
+            return true;
+          } catch (e) {
+            setError(`Could not update this recording: ${messageFrom(e)}`);
+            return false;
+          }
         }}
-        onPreview={(rec) => api.preview(rec.source_file_id, detail.ingest.id)}
+        onPreview={async (rec) => {
+          setError(null);
+          try {
+            return await api.preview(rec.source_file_id, detail.ingest.id);
+          } catch (e) {
+            setError(`Could not create a preview: ${messageFrom(e)}`);
+            return [];
+          }
+        }}
         onConfirm={async () => {
           setBusy(true);
           setError(null);
@@ -265,9 +301,13 @@ export default function App() {
             } else if (msg.includes("SPACE:")) {
               const ok = window.confirm(`${msg.replace(/^.*?SPACE:/, "")}\n\nContinue anyway?`);
               if (ok) {
-                const d = await api.confirmReview(detail.ingest.id, true);
-                setDetail(d);
-                setView("pipeline");
+                try {
+                  const d = await api.confirmReview(detail.ingest.id, true);
+                  setDetail(d);
+                  setView("pipeline");
+                } catch (overrideError) {
+                  setError(`Could not start processing: ${messageFrom(overrideError)}`);
+                }
               } else {
                 setError(msg.replace(/^.*?SPACE:/, ""));
               }
@@ -292,10 +332,31 @@ export default function App() {
     return (
       <ProcessScreen
         detail={detail}
-        onPause={() => api.pause(detail.ingest.id).then(() => refreshIngest(detail.ingest.id))}
-        onResume={() => api.resume(detail.ingest.id).then(() => refreshIngest(detail.ingest.id))}
-        onRetry={(id) => api.retry(id).then(() => refreshIngest(detail.ingest.id))}
-        onCancel={(id) => api.cancel(id)}
+        error={error}
+        onPause={() => {
+          setError(null);
+          api.pause(detail.ingest.id)
+            .then(() => refreshIngest(detail.ingest.id))
+            .catch((e) => setError(`Could not pause this ingest: ${messageFrom(e)}`));
+        }}
+        onResume={() => {
+          setError(null);
+          api.resume(detail.ingest.id)
+            .then(() => refreshIngest(detail.ingest.id))
+            .catch((e) => setError(`Could not resume this ingest: ${messageFrom(e)}`));
+        }}
+        onRetry={(id) => {
+          setError(null);
+          api.retry(id)
+            .then(() => refreshIngest(detail.ingest.id))
+            .catch((e) => setError(`Could not retry this task: ${messageFrom(e)}`));
+        }}
+        onCancel={(id) => {
+          setError(null);
+          api.cancel(id)
+            .then(() => refreshIngest(detail.ingest.id))
+            .catch((e) => setError(`Could not cancel this recording: ${messageFrom(e)}`));
+        }}
         onHome={goHome}
       />
     );
@@ -307,7 +368,20 @@ export default function App() {
 
   if (!home) {
     return (
-      <div className="flex h-full items-center justify-center text-muted">Starting LEMG Records…</div>
+      <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+        <p className={homeError ? "text-bad" : "text-muted"} role={homeError ? "alert" : undefined}>
+          {homeError || "Starting LEMG Records…"}
+        </p>
+        {homeError ? (
+          <button
+            type="button"
+            className="rounded-lg border border-line px-4 py-2 text-sm text-text hover:bg-panel-2"
+            onClick={() => refreshHome().catch(() => undefined)}
+          >
+            Try again
+          </button>
+        ) : null}
+      </div>
     );
   }
 
@@ -316,7 +390,10 @@ export default function App() {
       home={home}
       onSelectVolume={selectVolume}
       onOpenIngest={(id) => {
-        refreshIngest(id, { open: true }).catch((e) => setError(String(e)));
+        setHomeError(null);
+        refreshIngest(id, { open: true }).catch((e) => {
+          setHomeError(`Could not open this ingest: ${messageFrom(e)}`);
+        });
       }}
       onOpenShow={async (id) => {
         try {
@@ -324,12 +401,13 @@ export default function App() {
           setShowHealth(h);
           setView("show-health");
         } catch (e) {
-          setError(String(e));
+          setHomeError(`Could not open show health: ${messageFrom(e)}`);
         }
       }}
       onSettings={() => setView("settings")}
       onCommandCenter={() => setView("command-center")}
       onClearRecents={() => refreshHome()}
+      error={homeError}
     />
   );
 }

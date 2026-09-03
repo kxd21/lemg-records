@@ -30,10 +30,16 @@ impl RecorderAdapter for AtemIsoAdapter {
     fn classification_hints(&self, ctx: &ProbeContext<'_>) -> Vec<Evidence> {
         let mut ev = Vec::new();
         let blob = format!("{} {}", ctx.relative_path, ctx.filename);
+        if let Some(input) = input_from(ctx) {
+            ev.push(Evidence {
+                kind: "atem_input".into(),
+                detail: format!("ATEM input {input} suggests camera {input} → CAM{input:0>2} (confirm if inputs were patched differently)"),
+            });
+        }
         if blob.to_lowercase().contains("program") || blob.to_lowercase().contains("pgm") {
             ev.push(Evidence {
                 kind: "atem_program".into(),
-                detail: "ATEM Program/ISO recording (maps to ISO unless catalog adds PGM)".into(),
+                detail: "ATEM program output identified → PGM".into(),
             });
         }
         if let Some((class, why)) = classify_from_name(&blob) {

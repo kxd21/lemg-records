@@ -1,6 +1,6 @@
 import { duration, eta, pct } from "../lib/format";
 import { groupRecordings } from "../lib/groupRecordings";
-import type { IngestDetail, RecordingDetail } from "../lib/api";
+import type { IngestDetail, RecordingDetail, TaskView } from "../lib/api";
 import { Card, CheckRow, GhostButton, PrimaryButton, ProgressBar, StatusPill } from "../components/ui";
 
 export function ProcessScreen({
@@ -10,6 +10,7 @@ export function ProcessScreen({
   onRetry,
   onCancel,
   onHome,
+  error,
 }: {
   detail: IngestDetail;
   onPause: () => void;
@@ -17,10 +18,8 @@ export function ProcessScreen({
   onRetry: (taskId: number) => void;
   onCancel: (recordingId: number) => void;
   onHome: () => void;
+  error?: string | null;
 }) {
-  const delivering = detail.recordings.every(
-    (r) => r.verify.status === "Delivered" || r.verify.status === "Failed",
-  );
   const n = detail.recordings.length || 1;
   const transcoded = detail.recordings.filter((r) => r.transcode.status === "Delivered").length;
   const verified = detail.recordings.filter((r) => r.verify.status === "Delivered").length;
@@ -36,9 +35,22 @@ export function ProcessScreen({
     if (active) break;
   }
 
-  const overallPct = active != null
-    ? (transcoded * 100 + active.percent) / n
-    : (transcoded / n) * 100;
+  // There are four independently verified steps per recording. Averaging all
+  // of them keeps the overall bar honest through verification and delivery,
+  // instead of reporting 100% as soon as transcodes finish.
+  const taskCount = detail.recordings.length * 4;
+  const overallPct = taskCount > 0
+    ? detail.recordings.reduce(
+        (sum, r) => sum + [r.transcode, r.verify, r.nas, r.dropbox].reduce(
+          (recordingSum, task) => recordingSum + taskPercent(task),
+          0,
+        ),
+        0,
+      ) / taskCount
+    : 0;
+  const delivering = detail.recordings.some(
+    (r) => r.nas.status !== "Queued" || r.dropbox.status !== "Queued",
+  );
 
   const groups = groupRecordings(detail.recordings);
   const waitingOther =
@@ -47,13 +59,13 @@ export function ProcessScreen({
   const stagingPath = detail.staging_path;
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-8">
+    <div className="mx-auto max-w-5xl px-8 py-10">
       <div className="flex items-start justify-between">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-gold/80">
+          <p className="text-xs font-medium text-muted">
             {delivering ? "Deliver" : "Process"}
           </p>
-          <h1 className="mt-1 text-2xl font-semibold">{detail.show?.name}</h1>
+          <h1 className="mt-1 text-[28px] font-semibold tracking-[-0.035em]">{detail.show?.name}</h1>
           <p className="mt-1 text-sm text-muted">
             {detail.ingest.status} · {groups.length} session{groups.length === 1 ? "" : "s"}
           </p>
@@ -77,9 +89,12 @@ export function ProcessScreen({
       <Card className="mt-5 p-4">
         <div className="flex items-center justify-between gap-3 text-sm">
           <span className="font-medium">
-            {active ? `${active.stage}: ${pct(active.percent)}` : `${transcoded}/${n} compressed`}
+            {active
+              ? `${stageLabel(active.stage)}: ${pct(active.percent)} · ${pct(overallPct)} overall`
+              : `${pct(overallPct)} overall`}
           </span>
           <div className="flex gap-3 text-xs text-muted">
+            <span>Transcode {transcoded}/{n}</span>
             <span>Verify {verified}/{n}</span>
             <span>NAS {nasDone}/{n}</span>
             <span>Dropbox {dropboxDone}/{n}</span>
@@ -93,12 +108,18 @@ export function ProcessScreen({
         ) : null}
       </Card>
 
+      {error ? (
+        <div className="mt-4 rounded-lg border border-bad/30 bg-bad/5 px-4 py-3 text-sm text-bad" role="alert">
+          {error}
+        </div>
+      ) : null}
+
       {/* Recording groups */}
       <div className="mt-8 grid gap-8">
         {groups.map((group) => (
           <section key={group.key}>
             <div className="mb-3 border-b border-line pb-2">
-              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-gold/80">{group.dayLabel}</p>
+              <p className="text-xs font-medium text-gold/80">{group.dayLabel}</p>
               <h2 className="mt-1 text-lg font-semibold">{group.sessionTitle}</h2>
               <p className="text-xs text-muted">
                 {group.roomName} · {group.recordings.length} file{group.recordings.length === 1 ? "" : "s"}
@@ -114,6 +135,17 @@ export function ProcessScreen({
       </div>
     </div>
   );
+}
+
+function taskPercent(task: TaskView): number {
+  if (task.status === "Delivered") return 100;
+  return Math.min(100, Math.max(0, task.percent || 0));
+}
+
+function stageLabel(stage: string): string {
+  if (stage === "nas") return "NAS copy";
+  if (stage === "dropbox") return "Dropbox upload";
+  return stage.charAt(0).toUpperCase() + stage.slice(1);
 }
 
 function JobCard({
@@ -204,11 +236,11 @@ export function CompleteScreen({ detail, onHome }: { detail: IngestDetail; onHom
   const trulyComplete = hasWork && transcoded === n && verified === n && backupVerified;
 
   return (
-    <div className="mx-auto max-w-2xl px-6 py-8">
-      <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-gold/80">
+    <div className="mx-auto max-w-2xl px-8 py-10">
+      <p className="text-xs font-medium text-muted">
         {trulyComplete ? "Complete" : "Not finished"}
       </p>
-      <h1 className="mt-2 text-2xl font-semibold">{detail.show?.name}</h1>
+      <h1 className="mt-1 text-[28px] font-semibold tracking-[-0.035em]">{detail.show?.name}</h1>
       {!trulyComplete ? (
         <p className="mt-2 text-sm text-warn">
           Not all steps are complete. Open this ingest to continue processing.

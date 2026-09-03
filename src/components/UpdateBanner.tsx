@@ -77,8 +77,9 @@ export function UpdateBanner({ compact = false }: { compact?: boolean }) {
   if (state.kind === "idle") return null;
 
   if (state.kind === "checking") {
+    if (compact) return null;
     return (
-      <div className="rounded-lg border border-line bg-panel px-4 py-2.5 text-sm text-muted">
+      <div className="rounded-xl bg-panel px-4 py-2.5 text-sm text-muted ring-1 ring-inset ring-white/[0.06]">
         Checking for updates…
       </div>
     );
@@ -87,7 +88,7 @@ export function UpdateBanner({ compact = false }: { compact?: boolean }) {
   if (state.kind === "current") {
     if (compact) return null;
     return (
-      <div className="flex items-center justify-between rounded-lg border border-line bg-panel px-4 py-2.5 text-sm">
+      <div className="flex items-center justify-between rounded-xl bg-panel px-4 py-2.5 text-sm ring-1 ring-inset ring-white/[0.06]">
         <span className="text-muted">You're on the latest version.</span>
         <GhostButton size="sm" onClick={checkForUpdate}>
           Check again
@@ -98,7 +99,7 @@ export function UpdateBanner({ compact = false }: { compact?: boolean }) {
 
   if (state.kind === "error") {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-panel px-4 py-2.5 text-sm">
+      <div className="flex items-center justify-between gap-3 rounded-xl bg-panel px-4 py-2.5 text-sm ring-1 ring-inset ring-white/[0.06]">
         <span className="text-muted">{state.message}</span>
         <GhostButton size="sm" onClick={checkForUpdate}>
           Retry
@@ -109,7 +110,7 @@ export function UpdateBanner({ compact = false }: { compact?: boolean }) {
 
   if (state.kind === "available") {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-gold/40 bg-gold/10 px-4 py-2.5 text-sm">
+      <div className="flex items-center justify-between gap-3 rounded-xl bg-gold/10 px-4 py-3 text-sm ring-1 ring-inset ring-gold/20">
         <div>
           <span className="font-medium text-gold">Update available: v{state.version}</span>
           {state.notes ? <p className="mt-0.5 text-xs text-muted">{state.notes}</p> : null}
@@ -123,7 +124,7 @@ export function UpdateBanner({ compact = false }: { compact?: boolean }) {
 
   if (state.kind === "downloading") {
     return (
-      <div className="rounded-lg border border-gold/40 bg-gold/10 px-4 py-2.5 text-sm">
+      <div className="rounded-xl bg-gold/10 px-4 py-3 text-sm ring-1 ring-inset ring-gold/20">
         <div className="flex items-center justify-between">
           <span className="font-medium text-gold">Downloading update…</span>
           <span className="text-muted">{state.percent}%</span>
@@ -137,7 +138,7 @@ export function UpdateBanner({ compact = false }: { compact?: boolean }) {
 
   if (state.kind === "ready") {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-ok/40 bg-ok/10 px-4 py-2.5 text-sm">
+      <div className="flex items-center justify-between gap-3 rounded-xl bg-ok/10 px-4 py-3 text-sm ring-1 ring-inset ring-ok/20">
         <span className="font-medium text-ok">v{state.version} installed. Restart to apply.</span>
         <PrimaryButton size="sm" onClick={() => relaunch()}>
           Restart now

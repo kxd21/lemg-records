@@ -47,6 +47,9 @@ export interface DriveSession {
   file_count: number;
   bytes: number;
   sample_names: string[];
+  sample_paths: string[];
+  first_media_at?: string | null;
+  last_media_at?: string | null;
   already_ingested: boolean;
   previous_show_name?: string | null;
 }
@@ -199,6 +202,9 @@ export interface RecordingDetail {
   audio_channels?: number | null;
   audio_codec?: string | null;
   is_interlaced?: boolean;
+  recorded_at?: string | null;
+  recorded_at_source?: string | null;
+  source_timecode?: string | null;
   recorder_type?: string | null;
   recorder_label?: string | null;
   recorder_serial?: string | null;
@@ -322,6 +328,8 @@ export const api = {
   retry: (taskId: number) => invoke<void>("retry_task", { taskId }),
   preview: (sourceFileId: number, ingestId: number) =>
     invoke<PreviewFrame[]>("preview_frames", { sourceFileId, ingestId }),
+  previewVolumeFile: (mountPath: string, relativePath: string) =>
+    invoke<PreviewFrame[]>("preview_volume_file", { mountPath, relativePath }),
   dropboxConnect: (appKey?: string) =>
     invoke<DropboxProbe>("dropbox_connect", { appKey: appKey ?? null }),
   dropboxDisconnect: () => invoke<DropboxProbe>("dropbox_disconnect"),

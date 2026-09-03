@@ -5,11 +5,12 @@ use crate::guard::SourceGuard;
 use crate::models::*;
 use crate::pipeline::job_queue::{analyze_ingest, space_check};
 use crate::pipeline::transcode_engine;
-use crate::services::{drive_monitor, ffmpeg, media_scanner, naming_engine};
+use crate::services::{drive_monitor, ffmpeg, media_scanner, metadata_extractor, naming_engine};
 use crate::state::AppState;
 use anyhow::Result;
 use std::path::Path;
 use std::sync::Arc;
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
@@ -103,24 +104,40 @@ pub fn get_home_state(app: AppHandle) -> Result<HomeState, String> {
         }
     }
     let db = state.db.lock();
-    let recent = db::list_ingest_items(&db, "", 12).unwrap_or_default();
-    let active: Vec<_> = recent
+    let all = db::list_ingest_items(&db, "", 40).unwrap_or_default();
+    let active: Vec<_> = all
         .iter()
         .filter(|i| {
-            !matches!(i.status.as_str(), "Delivered")
-                && !matches!(i.status.as_str(), "Needs Review" | "ShowInfoEntered" | "Analyzing" | "Detected")
-                || matches!(
-                    i.status.as_str(),
-                    "Queued" | "Transcoding" | "Verifying" | "Delivering" | "Waiting for NAS" | "Waiting for Dropbox" | "Waiting for source" | "Paused"
-                )
+            matches!(
+                i.status.as_str(),
+                "Needs Review"
+                    | "ShowInfoEntered"
+                    | "Analyzing"
+                    | "Queued"
+                    | "Transcoding"
+                    | "Verifying"
+                    | "Delivering"
+                    | "Waiting for NAS"
+                    | "Waiting for Dropbox"
+                    | "Waiting for source"
+                    | "Paused"
+            )
         })
         .cloned()
         .collect();
-    let problems: Vec<_> = recent
+    let problems: Vec<_> = all
         .iter()
         .filter(|i| i.status == "Failed" || i.failed_count > 0)
         .cloned()
         .collect();
+    // Recent is successful, completed work. Failed ingests remain actionable in
+    // Problems and are never removed by the lightweight "clear recent" action.
+    let recent = db::list_ingest_items(
+        &db,
+        "WHERE i.status = 'Delivered' AND i.hidden_from_recent = 0",
+        12,
+    )
+    .unwrap_or_default();
     let shows = db::structure::list_shows(&db).unwrap_or_default();
     // "Connected" should mean "we can silently refresh/authorize using the saved refresh token".
     let dropbox_probe = dropbox_delivery::probe(&config.dropbox_app_key);
@@ -369,15 +386,19 @@ pub fn update_classification(
         cfg.ensure_classification(&id, Some(classification.trim()));
         let _ = cfg.save(&state.paths.config_path);
     }
-    let db = state.db.lock();
-    db::update_classification(&db, recording_id, &id, "technician").map_err(|e| e.to_string())?;
+    let mut db = state.db.lock();
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    db::update_classification(&tx, recording_id, &id, "technician").map_err(|e| e.to_string())?;
+    crate::services::adaptive_classifier::record_feedback(&tx, recording_id, &id)
+        .map_err(|e| e.to_string())?;
     if remember {
-        let (rt, serial, channel) = db::source_file_for_recording(&db, recording_id).map_err(|e| e.to_string())?;
+        let (rt, serial, channel) = db::source_file_for_recording(&tx, recording_id).map_err(|e| e.to_string())?;
         if let Some(rt) = rt {
-            db::remember_profile(&db, &rt, serial.as_deref(), channel.as_deref(), &id, None)
+            db::remember_profile(&tx, &rt, serial.as_deref(), channel.as_deref(), &id, None)
                 .map_err(|e| e.to_string())?;
         }
     }
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -516,6 +537,43 @@ pub fn preview_frames(app: AppHandle, source_file_id: i64, ingest_id: i64) -> Re
     let dest = state.paths.previews.join(format!("src-{source_file_id}"));
     let frames = transcode_engine::extract_preview_jpegs(&ffmpeg_bin, &guard, Path::new(&path), &dest, duration)
         .map_err(|e| e.to_string())?;
+    encode_preview_frames(frames)
+}
+
+#[tauri::command]
+pub fn preview_volume_file(
+    app: AppHandle,
+    mount_path: String,
+    relative_path: String,
+) -> Result<Vec<PreviewFrame>, String> {
+    let state = state(&app);
+    let config = state.config.read().clone();
+    let ffmpeg_bin = ffmpeg::ffmpeg_path(&config, &state.paths).map_err(|e| e.to_string())?;
+    let ffprobe_bin = ffmpeg::ffprobe_path(&config, &state.paths).map_err(|e| e.to_string())?;
+    let guard = SourceGuard::new(&mount_path).map_err(|e| e.to_string())?;
+    let source = Path::new(&mount_path).join(&relative_path);
+    let source = guard.assert_read_path(&source).map_err(|e| e.to_string())?;
+    let duration = metadata_extractor::probe(&ffprobe_bin, &guard, &source)
+        .map(|metadata| metadata.duration_ms)
+        .unwrap_or(None);
+    let key = hex::encode(Sha256::digest(
+        format!("{mount_path}\0{relative_path}").as_bytes(),
+    ));
+    let dest = state.paths.previews.join(format!("drive-{}", &key[..16]));
+    let frames = transcode_engine::extract_preview_jpegs(
+        &ffmpeg_bin,
+        &guard,
+        &source,
+        &dest,
+        duration,
+    )
+    .map_err(|e| e.to_string())?;
+    encode_preview_frames(frames)
+}
+
+fn encode_preview_frames(
+    frames: Vec<(i64, std::path::PathBuf)>,
+) -> Result<Vec<PreviewFrame>, String> {
     let mut out = Vec::new();
     for (ts, p) in frames {
         let bytes = std::fs::read(&p).map_err(|e| e.to_string())?;

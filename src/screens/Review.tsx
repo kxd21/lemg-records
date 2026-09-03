@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { bytes, duration, pct } from "../lib/format";
+import { bytes, duration, pct, recordingDateTime } from "../lib/format";
 import { groupRecordings } from "../lib/groupRecordings";
 import type { Classification, IngestDetail, PreviewFrame, RecordingDetail } from "../lib/api";
 import { Card, GhostButton, PrimaryButton, StatusPill, inputClass } from "../components/ui";
@@ -17,7 +17,7 @@ export function ReviewScreen({
   types: Classification[];
   error?: string | null;
   busy: boolean;
-  onChangeType: (recordingId: number, classification: string, remember: boolean) => Promise<void>;
+  onChangeType: (recordingId: number, classification: string, remember: boolean) => Promise<boolean>;
   onPreview: (rec: RecordingDetail) => Promise<PreviewFrame[]>;
   onConfirm: () => void;
 }) {
@@ -25,6 +25,7 @@ export function ReviewScreen({
   const [rememberId, setRememberId] = useState<number | null>(null);
   const [customFor, setCustomFor] = useState<number | null>(null);
   const [customValue, setCustomValue] = useState("");
+  const [previewingId, setPreviewingId] = useState<number | null>(null);
   const unassigned = detail.recordings.filter(
     (r) => !r.classification || r.classification === "UNKNOWN",
   ).length;
@@ -35,21 +36,26 @@ export function ReviewScreen({
   );
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-8">
-      <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-gold/80">Review</p>
-      <h1 className="mt-2 text-2xl font-semibold">{detail.show?.name}</h1>
+    <div className="mx-auto max-w-6xl px-8 py-10">
+      <p className="text-xs font-medium text-muted">Review recordings</p>
+      <h1 className="mt-1 text-[28px] font-semibold tracking-[-0.035em]">{detail.show?.name}</h1>
       <p className="mt-1 text-sm text-muted">
         {detail.show?.show_date} · {detail.recordings.length} recordings · {groups.length} session{groups.length === 1 ? "" : "s"}
       </p>
       <p className="mt-2 max-w-xl text-xs text-muted/70">
-        Grouped by day, room, and session. Pick CAM 1–12, GFX, ISO, PGM, Audio — or type a custom role.
+        Grouped by day, room, and session. Corrections train the local classifier; remembered recorder mappings take priority.
       </p>
+      {error ? (
+        <div className="mt-4 rounded-lg border border-bad/30 bg-bad/5 px-4 py-3 text-sm text-bad" role="alert">
+          {error}
+        </div>
+      ) : null}
 
       <div className="mt-6 grid gap-8">
         {groups.map((group) => (
           <section key={group.key}>
             <div className="mb-3 border-b border-line pb-2">
-              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-gold/80">{group.dayLabel}</p>
+              <p className="text-xs font-medium text-gold/80">{group.dayLabel}</p>
               <h2 className="mt-1 text-lg font-semibold">{group.sessionTitle}</h2>
               <p className="text-xs text-muted">
                 {group.roomName} · {group.recordings.length} file{group.recordings.length === 1 ? "" : "s"}
@@ -69,12 +75,25 @@ export function ReviewScreen({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <StatusPill status={assigned ? r.classification! : "UNKNOWN"} />
-                          {!assigned || r.classification_origin === "hint" ? (
-                            <StatusPill status="Needs Review" />
+                          {r.needs_review ? (
+                            <StatusPill status={r.classification_origin === "learned" ? "Learned suggestion" : "Needs Review"} />
                           ) : null}
                         </div>
                         <p className="mt-2 font-medium">{r.original_filename}</p>
-                        <p className="mt-0.5 text-xs text-muted">
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <span className="rounded-md border border-gold/20 bg-gold/10 px-2.5 py-1 text-xs font-medium tabular-nums text-gold">
+                            {r.recorded_at ? `Recorded ${recordingDateTime(r.recorded_at)}` : "Date & time unavailable"}
+                          </span>
+                          {r.source_timecode ? (
+                            <span className="rounded-md border border-line bg-white/[0.025] px-2.5 py-1 font-mono text-xs tabular-nums text-text/80">
+                              TC {r.source_timecode}
+                            </span>
+                          ) : null}
+                        </div>
+                        {r.recorded_at_source ? (
+                          <p className="mt-1 text-[11px] text-muted/55">Time from {r.recorded_at_source.toLowerCase()}</p>
+                        ) : null}
+                        <p className="mt-1.5 text-xs text-muted">
                           {duration(r.duration_ms)} · {r.width}×{r.height} · {r.fps} · {r.codec} · {bytes(r.size_bytes)}
                           {r.audio_channels ? ` · ${r.audio_channels}ch${r.audio_codec ? ` ${r.audio_codec}` : ""}` : " · no audio"}
                           {r.is_interlaced ? " · interlaced" : ""}
@@ -82,11 +101,16 @@ export function ReviewScreen({
                           {r.confidence != null ? ` · ${pct(r.confidence * 100)} confidence` : ""}
                         </p>
                         {r.evidence.length > 0 ? (
-                          <ul className="mt-2 space-y-0.5 text-[11px] text-muted/50">
-                            {r.evidence.map((e, i) => (
-                              <li key={i}>· {e.detail}</li>
-                            ))}
-                          </ul>
+                          <details className="mt-2 text-[11px] text-muted/55">
+                            <summary className="w-fit cursor-pointer select-none hover:text-muted">
+                              Why this suggestion?
+                            </summary>
+                            <ul className="mt-1 space-y-0.5 pl-2">
+                              {r.evidence.map((e, i) => (
+                                <li key={i}>· {e.detail}</li>
+                              ))}
+                            </ul>
+                          </details>
                         ) : null}
                       </div>
                       <div className="flex w-56 shrink-0 flex-col gap-2">
@@ -120,9 +144,11 @@ export function ReviewScreen({
                               onChange={(e) => { setCustomFor(r.id); setCustomValue(e.target.value); }}
                               onKeyDown={async (e) => {
                                 if (e.key === "Enter" && customValue.trim()) {
-                                  await onChangeType(r.id, customValue.trim(), rememberId === r.id);
-                                  setCustomFor(null);
-                                  setCustomValue("");
+                                  const saved = await onChangeType(r.id, customValue.trim(), rememberId === r.id);
+                                  if (saved) {
+                                    setCustomFor(null);
+                                    setCustomValue("");
+                                  }
                                 }
                               }}
                             />
@@ -130,9 +156,11 @@ export function ReviewScreen({
                               size="sm"
                               onClick={async () => {
                                 if (!customValue.trim()) return;
-                                await onChangeType(r.id, customValue.trim(), rememberId === r.id);
-                                setCustomFor(null);
-                                setCustomValue("");
+                                const saved = await onChangeType(r.id, customValue.trim(), rememberId === r.id);
+                                if (saved) {
+                                  setCustomFor(null);
+                                  setCustomValue("");
+                                }
                               }}
                             >
                               Set
@@ -146,16 +174,22 @@ export function ReviewScreen({
                             checked={rememberId === r.id}
                             onChange={(e) => setRememberId(e.target.checked ? r.id : null)}
                           />
-                          Remember this recorder
+                          Always use for this recorder/channel
                         </label>
                         <GhostButton
                           size="sm"
+                          disabled={previewingId != null}
                           onClick={async () => {
-                            const frames = await onPreview(r);
-                            setPreview({ rec: r, frames });
+                            setPreviewingId(r.id);
+                            try {
+                              const frames = await onPreview(r);
+                              if (frames.length > 0) setPreview({ rec: r, frames });
+                            } finally {
+                              setPreviewingId(null);
+                            }
                           }}
                         >
-                          Preview
+                          {previewingId === r.id ? "Creating preview…" : "Preview"}
                         </GhostButton>
                       </div>
                     </div>
@@ -167,13 +201,12 @@ export function ReviewScreen({
         ))}
       </div>
 
-      {error ? <p className="mt-4 text-sm text-bad">{error}</p> : null}
-      {unassigned > 0 ? (
-        <p className="mt-4 text-sm text-warn">
-          {unassigned} recording{unassigned === 1 ? "" : "s"} still need a type.
+      <div className="sticky bottom-4 mt-8 flex items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-panel/95 p-3 shadow-[0_18px_60px_rgba(0,0,0,0.4)] backdrop-blur-xl">
+        <p className={`pl-2 text-sm ${unassigned > 0 ? "text-warn" : "text-ok"}`}>
+          {unassigned > 0
+            ? `${unassigned} recording${unassigned === 1 ? "" : "s"} left to classify`
+            : "All recordings are ready"}
         </p>
-      ) : null}
-      <div className="mt-6">
         <PrimaryButton disabled={busy || unassigned > 0} onClick={onConfirm}>
           {busy ? "Starting…" : "Start transcode"}
         </PrimaryButton>
@@ -184,20 +217,28 @@ export function ReviewScreen({
         <div
           className="fixed inset-0 z-20 flex items-center justify-center bg-black/80 backdrop-blur-sm p-6"
           onClick={() => setPreview(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview of ${preview.rec.original_filename}`}
         >
-          <Card
-            className="max-h-[90vh] max-w-4xl overflow-auto p-5"
-          >
-            <div className="flex items-center justify-between" onClick={(e) => e.stopPropagation()}>
-              <h2 className="text-lg font-semibold">{preview.rec.original_filename}</h2>
-              <GhostButton size="sm" onClick={() => setPreview(null)}>Close</GhostButton>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-3" onClick={(e) => e.stopPropagation()}>
-              {preview.frames.map((f) => (
-                <img key={f.timestamp_ms} src={f.data_url} alt="" className="rounded-lg border border-line" />
-              ))}
-            </div>
-          </Card>
+          <div onClick={(e) => e.stopPropagation()}>
+            <Card className="max-h-[90vh] max-w-4xl overflow-auto p-5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold">{preview.rec.original_filename}</h2>
+                <GhostButton size="sm" onClick={() => setPreview(null)}>Close</GhostButton>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                {preview.frames.map((f) => (
+                  <img
+                    key={f.timestamp_ms}
+                    src={f.data_url}
+                    alt={`Preview at ${duration(f.timestamp_ms)}`}
+                    className="rounded-lg border border-line"
+                  />
+                ))}
+              </div>
+            </Card>
+          </div>
         </div>
       ) : null}
     </div>

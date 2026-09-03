@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS ingests (
   space_acknowledged INTEGER NOT NULL DEFAULT 0,
   last_error TEXT,
   selected_prefixes TEXT,
+  hidden_from_recent INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -225,6 +226,17 @@ CREATE TABLE IF NOT EXISTS device_profiles (
   confirmed_at TEXT NOT NULL
 );
 
+-- Local, explainable training examples captured from technician corrections.
+-- One recording contributes one vote per stable feature; changing a correction
+-- replaces that vote instead of counting the same file twice.
+CREATE TABLE IF NOT EXISTS classification_feedback (
+  recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+  feature_key TEXT NOT NULL,
+  classification TEXT NOT NULL,
+  confirmed_at TEXT NOT NULL,
+  PRIMARY KEY(recording_id, feature_key)
+);
+
 CREATE TABLE IF NOT EXISTS delivery_receipts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
@@ -252,6 +264,7 @@ CREATE INDEX IF NOT EXISTS idx_source_files_fingerprint ON source_files(fingerpr
 CREATE INDEX IF NOT EXISTS idx_volumes_uuid ON source_volumes(volume_uuid);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_recording_stage ON pipeline_tasks(recording_id, stage);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_identity ON device_profiles(recorder_type, serial, channel);
+CREATE INDEX IF NOT EXISTS idx_classification_feedback_feature ON classification_feedback(feature_key, classification);
 CREATE INDEX IF NOT EXISTS idx_sessions_show ON sessions(show_id);
 CREATE INDEX IF NOT EXISTS idx_recordings_session ON recordings(session_id);
 CREATE INDEX IF NOT EXISTS idx_recordings_ingest ON recordings(ingest_id);

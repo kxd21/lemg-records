@@ -1,3 +1,4 @@
+pub mod adaptive_classifier;
 pub mod drive_monitor;
 pub mod ffmpeg;
 pub mod media_scanner;

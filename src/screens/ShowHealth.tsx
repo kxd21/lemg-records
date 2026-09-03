@@ -11,12 +11,12 @@ export function ShowHealthScreen({
   const totalSessions = health.days.reduce((n, d) => n + d.rooms.reduce((m, r) => m + r.sessions.length, 0), 0);
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-8">
+    <div className="mx-auto max-w-5xl px-8 py-10">
       <GhostButton size="sm" onClick={onBack}>← Home</GhostButton>
 
       <div className="mt-8">
-        <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-gold/80">Show health</p>
-        <h1 className="mt-2 text-2xl font-semibold">{health.show.name}</h1>
+        <p className="text-xs font-medium text-muted">Show health</p>
+        <h1 className="mt-1 text-[28px] font-semibold tracking-[-0.035em]">{health.show.name}</h1>
         <p className="mt-1 text-sm text-muted">
           {health.show.start_date}
           {health.show.end_date !== health.show.start_date ? ` → ${health.show.end_date}` : ""}
