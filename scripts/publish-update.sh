@@ -59,8 +59,9 @@ fi
 SIG=$(cat "$SIG_FILE")
 PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-# Generate latest.json (what the app checks)
-LATEST_JSON=$(mktemp)
+# Generate latest.json (what the app checks) — write to a stable filename
+# so `gh release` does not upload a random mktemp name.
+LATEST_JSON="$ROOT/latest.json"
 cat > "$LATEST_JSON" <<EOF
 {
   "version": "${VERSION}",
@@ -88,14 +89,26 @@ git push origin main --tags --force
 # Create GitHub Release and upload assets
 echo ""
 echo "▸ Creating GitHub Release ${TAG}..."
-gh release create "$TAG" \
-  --title "LEMG Records ${TAG}" \
-  --notes "LEMG Records v${VERSION}" \
-  --latest \
-  "$TAR_GZ" \
-  "$SIG_FILE" \
-  "$DMG" \
-  "${LATEST_JSON}#latest.json"
+# Rename spaced filenames for clean GitHub download URLs
+UPLOAD_TAR="$BUNDLE_DIR/macos/LEMG.Records.app.tar.gz"
+UPLOAD_SIG="$BUNDLE_DIR/macos/LEMG.Records.app.tar.gz.sig"
+UPLOAD_DMG="$BUNDLE_DIR/dmg/LEMG.Records_${VERSION}_aarch64.dmg"
+cp "$TAR_GZ" "$UPLOAD_TAR"
+cp "$SIG_FILE" "$UPLOAD_SIG"
+cp "$DMG" "$UPLOAD_DMG"
+
+if gh release view "$TAG" &>/dev/null; then
+  gh release upload "$TAG" "$UPLOAD_TAR" "$UPLOAD_SIG" "$UPLOAD_DMG" "$LATEST_JSON" --clobber
+else
+  gh release create "$TAG" \
+    --title "LEMG Records ${TAG}" \
+    --notes "LEMG Records v${VERSION}" \
+    --latest \
+    "$UPLOAD_TAR" \
+    "$UPLOAD_SIG" \
+    "$UPLOAD_DMG" \
+    "$LATEST_JSON"
+fi
 
 rm -f "$LATEST_JSON"
 
