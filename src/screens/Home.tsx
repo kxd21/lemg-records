@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { bytes } from "../lib/format";
 import type { DetectedVolume, DriveSession, HomeState, IngestListItem } from "../lib/api";
+import { api } from "../lib/api";
 import { GhostButton, PrimaryButton, StatusPill } from "../components/ui";
 import { UpdateBanner } from "../components/UpdateBanner";
 
@@ -11,6 +12,7 @@ export function HomeScreen({
   onOpenShow,
   onSettings,
   onCommandCenter,
+  onClearRecents,
 }: {
   home: HomeState;
   onSelectVolume: (v: DetectedVolume) => void;
@@ -18,6 +20,7 @@ export function HomeScreen({
   onOpenShow: (id: number) => void;
   onSettings: () => void;
   onCommandCenter: () => void;
+  onClearRecents?: () => void;
 }) {
   const waiting = home.volumes.filter((v) => !v.is_network);
   const hasProblems = home.problems.length > 0;
@@ -168,9 +171,20 @@ export function HomeScreen({
       {/* ── Recent (collapsed to save space when empty) ── */}
       {home.recent_ingests.length > 0 ? (
         <section>
-          <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
-            Recent
-          </h2>
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
+              Recent
+            </h2>
+            <button
+              onClick={async () => {
+                await api.clearRecents();
+                onClearRecents?.();
+              }}
+              className="text-[11px] text-muted hover:text-text"
+            >
+              Clear
+            </button>
+          </div>
           <div className="divide-y divide-line rounded-xl border border-line bg-panel">
             {home.recent_ingests.map((i) => (
               <IngestRow key={i.id} item={i} onOpen={onOpenIngest} />

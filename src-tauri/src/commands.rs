@@ -670,6 +670,13 @@ pub fn pick_directory(_app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+pub fn clear_recents(app: AppHandle) -> Result<u64, String> {
+    let state = state(&app);
+    let db = state.db.lock();
+    db::clear_recent_ingests(&db).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn active_ingests(app: AppHandle) -> Result<Vec<i64>, String> {
     let state = state(&app);
     let db = state.db.lock();

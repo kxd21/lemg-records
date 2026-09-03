@@ -851,6 +851,26 @@ pub fn task_id(conn: &Connection, recording_id: i64, stage: &str) -> Result<i64>
     )?)
 }
 
+/// Remove completed ingests (Delivered) and their related data from the database.
+pub fn clear_recent_ingests(conn: &Connection) -> Result<u64> {
+    let ids: Vec<i64> = conn
+        .prepare("SELECT id FROM ingests WHERE status = 'Delivered'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let placeholders: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+    let in_clause = placeholders.join(",");
+    conn.execute_batch(&format!(
+        "DELETE FROM pipeline_tasks WHERE ingest_id IN ({in_clause});
+         DELETE FROM recordings WHERE ingest_id IN ({in_clause});
+         DELETE FROM source_files WHERE ingest_id IN ({in_clause});
+         DELETE FROM ingests WHERE id IN ({in_clause});"
+    ))?;
+    Ok(ids.len() as u64)
+}
+
 pub fn active_ingest_ids(conn: &Connection) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare(
         "SELECT id FROM ingests WHERE status NOT IN ('Delivered') ORDER BY id",

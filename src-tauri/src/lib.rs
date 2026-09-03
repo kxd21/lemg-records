@@ -115,6 +115,7 @@ pub fn run() {
             commands::open_connect_to_server,
             commands::mount_network_url,
             commands::pick_directory,
+            commands::clear_recents,
             commands::active_ingests,
         ])
         .run(tauri::generate_context!())

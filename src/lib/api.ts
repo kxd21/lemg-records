@@ -223,18 +223,6 @@ export interface RecordingDetail {
   dropbox: TaskView;
 }
 
-export interface ShowInfo {
-  id: number;
-  name: string;
-  name_normalized: string;
-  show_date: string;
-  client?: string | null;
-  venue?: string | null;
-  location?: string | null;
-  technician?: string | null;
-  notes?: string | null;
-}
-
 export interface IngestDetail {
   ingest: IngestListItem;
   show?: ShowInfo | null;
@@ -344,4 +332,5 @@ export const api = {
   listSmbServers: () => invoke<NetworkServer[]>("list_smb_servers"),
   openConnectToServer: () => invoke<void>("open_connect_to_server"),
   mountNetworkUrl: (url: string) => invoke<string>("mount_network_url", { url }),
+  clearRecents: () => invoke<number>("clear_recents"),
 };

@@ -53,6 +53,13 @@ export function CommandCenterScreen({
     return () => clearInterval(t);
   }, []);
 
+  // Auto-probe NAS + Dropbox when switching to Destinations tab
+  useEffect(() => {
+    if (tab !== "destinations") return;
+    api.testNas().then(setNasProbe).catch(() => undefined);
+    api.testDropbox().then(setDropboxProbe).catch(() => undefined);
+  }, [tab]);
+
   // Load detailed ingest data for the files tab
   useEffect(() => {
     if (tab !== "files") return;
