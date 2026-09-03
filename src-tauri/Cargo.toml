@@ -1,0 +1,39 @@
+[package]
+name = "lemg-records"
+version = "0.1.0"
+description = "LEMG Records — post-show media ingest"
+authors = ["LEMG"]
+edition = "2021"
+
+[lib]
+name = "lemg_records_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+hex = "0.4"
+walkdir = "2"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde", "clock"] }
+anyhow = "1"
+thiserror = "1"
+keyring = "3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls"] }
+base64 = "0.22"
+rand = "0.8"
+urlencoding = "2"
+regex = "1"
+log = "0.4"
+env_logger = "0.11"
+parking_lot = "0.12"
+tauri-plugin-updater = "2.11.0"
+tauri-plugin-process = "2.3.1"

@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Avenir Next", "SF Pro Display", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+  --color-ink: #0b0b0d;
+  --color-panel: #141418;
+  --color-panel-2: #1b1b21;
+  --color-line: #2a2a32;
+  --color-muted: #8b8b96;
+  --color-text: #f4f4f6;
+  --color-gold: #d4a017;
+  --color-gold-2: #f0c14b;
+  --color-ok: #3dd68c;
+  --color-warn: #f0c14b;
+  --color-bad: #ff6b6b;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  background: var(--color-ink);
+  color: var(--color-text);
+}
+
+body {
+  margin: 0;
+  font-feature-settings: "ss01" on;
+  letter-spacing: -0.011em;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: #33333c;
+  border-radius: 8px;
+}

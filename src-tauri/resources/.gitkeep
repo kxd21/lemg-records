@@ -1,0 +1,2 @@
+# Place bundled ffmpeg/ffprobe binaries here for production builds.
+# Development uses Homebrew or Settings paths.
