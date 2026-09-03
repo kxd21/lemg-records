@@ -63,15 +63,13 @@ if [ ! -d "$APP" ]; then
   exit 1
 fi
 
-if [ ! -f "$TAR_GZ" ]; then
-  echo "▸ Creating updater archive…"
-  (cd "$BUNDLE_DIR/macos" && tar -czf "LEMG Records.app.tar.gz" "LEMG Records.app")
-fi
+# Always rebuild updater archive from the current .app (never reuse a stale tar/sig).
+echo "▸ Creating updater archive…"
+rm -f "$TAR_GZ" "$SIG_FILE"
+(cd "$BUNDLE_DIR/macos" && tar -czf "LEMG Records.app.tar.gz" "LEMG Records.app")
 
-if [ ! -f "$SIG_FILE" ]; then
-  echo "▸ Signing updater archive…"
-  npx tauri signer sign "$TAR_GZ" -p ""
-fi
+echo "▸ Signing updater archive…"
+npx tauri signer sign "$TAR_GZ" -p ""
 
 if [ ! -f "$DMG" ]; then
   echo "▸ Creating DMG fallback…"
@@ -135,7 +133,7 @@ if gh release view "$TAG" &>/dev/null; then
 else
   gh release create "$TAG" \
     --title "LEMG Records ${TAG}" \
-    --notes "Clear Recents now works. Home stays on Home during transfers. Faster compression and UI refinements." \
+    --notes "Dropbox connect fixed: app secret support, correct scopes, more reliable OAuth callback. Clear Recents and Home stability from 0.1.3." \
     --latest \
     "$UPLOAD_TAR" \
     "$UPLOAD_SIG" \
