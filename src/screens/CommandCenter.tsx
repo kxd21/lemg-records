@@ -9,7 +9,7 @@ import {
   type NasProbe,
   type NetworkServer,
 } from "../lib/api";
-import { GhostButton, StatusPill } from "../components/ui";
+import { EmptyState, GhostButton, SectionHeader, StatusPill } from "../components/ui";
 import { UpdateBanner } from "../components/UpdateBanner";
 
 export function CommandCenterScreen({
@@ -88,25 +88,21 @@ export function CommandCenterScreen({
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-5 px-6 py-8">
       {/* Header */}
-      <header className="flex items-center justify-between">
-        <div>
-          <GhostButton onClick={onBack}>← Home</GhostButton>
-          <h1 className="mt-3 text-2xl font-semibold tracking-tight">Command Center</h1>
-          <p className="mt-1 text-sm text-muted">
-            Drives, files, and delivery destinations in one place.
-          </p>
-        </div>
+      <header>
+        <GhostButton size="sm" onClick={onBack}>← Home</GhostButton>
+        <h1 className="mt-4 text-2xl font-semibold tracking-tight">Command Center</h1>
+        <p className="mt-1 text-sm text-muted/70">Drives, files, and delivery destinations.</p>
       </header>
 
       {/* Tab bar */}
-      <nav className="flex gap-1 rounded-lg border border-line bg-panel p-1">
+      <nav className="flex gap-0.5 rounded-lg border border-line bg-panel p-0.5">
         {tabs.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+            className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-all ${
               tab === t.id
-                ? "bg-gold text-ink"
+                ? "bg-gold text-ink shadow-sm shadow-gold/20"
                 : "text-muted hover:text-text"
             }`}
           >
@@ -135,11 +131,10 @@ export function CommandCenterScreen({
                 {sourceVolumes.map((v) => (
                   <div
                     key={v.mount_path}
-                    className="flex items-center justify-between rounded-lg border border-line bg-panel px-4 py-3"
+                    className="flex items-center justify-between rounded-xl border border-line bg-panel px-4 py-3"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-lg">💾</span>
                         <p className="font-medium">{v.media_name || v.name}</p>
                         <StatusPill status="Connected" />
                       </div>
@@ -487,27 +482,23 @@ function Section({
 }) {
   return (
     <section>
-      <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
+      <SectionHeader>
         {title}
-        {count != null ? <span className="ml-1.5 text-text/50">{count}</span> : null}
-      </h2>
+        {count != null ? <span className="ml-1.5 text-text/40">{count}</span> : null}
+      </SectionHeader>
       {children}
     </section>
   );
 }
 
 function Empty({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="rounded-lg border border-dashed border-line px-4 py-6 text-center text-sm text-muted">
-      {children}
-    </div>
-  );
+  return <EmptyState>{children}</EmptyState>;
 }
 
 function Dot({ ok }: { ok: boolean }) {
   return (
     <span
-      className={`inline-block h-2.5 w-2.5 rounded-full ${ok ? "bg-ok" : "bg-warn"}`}
+      className={`inline-block h-2 w-2 rounded-full ${ok ? "bg-ok shadow-[0_0_4px] shadow-ok/40" : "bg-warn shadow-[0_0_4px] shadow-warn/40"}`}
     />
   );
 }

@@ -141,10 +141,10 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <div className="mx-auto max-w-2xl p-8">
-      <GhostButton onClick={onBack}>Home</GhostButton>
-      <h1 className="mt-8 text-3xl font-semibold">Settings</h1>
-      <p className="mt-2 text-sm text-muted">
-        Destinations and tools. Dropbox tokens live in the macOS Keychain — never in git.
+      <GhostButton size="sm" onClick={onBack}>← Home</GhostButton>
+      <h1 className="mt-8 text-2xl font-semibold">Settings</h1>
+      <p className="mt-1 text-sm text-muted/70">
+        Destinations and tools. Dropbox tokens live in the macOS Keychain.
       </p>
 
       <section className="mt-8 rounded-xl border border-line bg-panel p-5">

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { bytes, duration, pct } from "../lib/format";
 import { groupRecordings } from "../lib/groupRecordings";
 import type { Classification, IngestDetail, PreviewFrame, RecordingDetail } from "../lib/api";
-import { GhostButton, PrimaryButton, StatusPill, inputClass } from "../components/ui";
+import { Card, GhostButton, PrimaryButton, StatusPill, inputClass } from "../components/ui";
 
 export function ReviewScreen({
   detail,
@@ -35,25 +35,23 @@ export function ReviewScreen({
   );
 
   return (
-    <div className="mx-auto max-w-6xl p-8">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-gold">Review</p>
-      <h1 className="mt-2 text-3xl font-semibold">{detail.show?.name}</h1>
+    <div className="mx-auto max-w-6xl px-6 py-8">
+      <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-gold/80">Review</p>
+      <h1 className="mt-2 text-2xl font-semibold">{detail.show?.name}</h1>
       <p className="mt-1 text-sm text-muted">
-        {detail.show?.show_date} · {detail.recordings.length} recordings · {groups.length} session
-        {groups.length === 1 ? "" : "s"}
+        {detail.show?.show_date} · {detail.recordings.length} recordings · {groups.length} session{groups.length === 1 ? "" : "s"}
       </p>
-      <p className="mt-3 max-w-2xl text-sm text-muted">
-        Files are grouped by day, room, and session. Output names include the session. Pick CAM 1–12, GFX,
-        ISO, PGM, Audio — or type a custom role.
+      <p className="mt-2 max-w-xl text-xs text-muted/70">
+        Grouped by day, room, and session. Pick CAM 1–12, GFX, ISO, PGM, Audio — or type a custom role.
       </p>
 
       <div className="mt-6 grid gap-8">
         {groups.map((group) => (
           <section key={group.key}>
             <div className="mb-3 border-b border-line pb-2">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-gold">{group.dayLabel}</p>
-              <h2 className="mt-1 text-xl font-semibold">{group.sessionTitle}</h2>
-              <p className="text-sm text-muted">
+              <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-gold/80">{group.dayLabel}</p>
+              <h2 className="mt-1 text-lg font-semibold">{group.sessionTitle}</h2>
+              <p className="text-xs text-muted">
                 {group.roomName} · {group.recordings.length} file{group.recordings.length === 1 ? "" : "s"}
               </p>
             </div>
@@ -62,17 +60,13 @@ export function ReviewScreen({
                 const assigned = r.classification && r.classification !== "UNKNOWN";
                 const known = sortedTypes.some((t) => t.id === r.classification);
                 const selectValue =
-                  customFor === r.id
-                    ? "__custom__"
-                    : known
-                      ? r.classification || ""
-                      : r.classification
-                        ? "__custom__"
-                        : "";
+                  customFor === r.id ? "__custom__"
+                  : known ? r.classification || ""
+                  : r.classification ? "__custom__" : "";
                 return (
-                  <article key={r.id} className="rounded-xl border border-line bg-panel p-4">
+                  <Card key={r.id} className="p-4">
                     <div className="flex flex-wrap items-start justify-between gap-4">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <StatusPill status={assigned ? r.classification! : "UNKNOWN"} />
                           {!assigned || r.classification_origin === "hint" ? (
@@ -80,23 +74,22 @@ export function ReviewScreen({
                           ) : null}
                         </div>
                         <p className="mt-2 font-medium">{r.original_filename}</p>
-                        <p className="text-xs text-muted">
-                          {duration(r.duration_ms)} · {r.width}×{r.height} · {r.fps} · {r.codec} ·{" "}
-                          {bytes(r.size_bytes)}
-                          {r.audio_channels
-                            ? ` · ${r.audio_channels}ch${r.audio_codec ? ` ${r.audio_codec}` : ""}`
-                            : " · no audio"}
-                          {r.is_interlaced ? " · interlaced → deinterlace" : ""}
+                        <p className="mt-0.5 text-xs text-muted">
+                          {duration(r.duration_ms)} · {r.width}×{r.height} · {r.fps} · {r.codec} · {bytes(r.size_bytes)}
+                          {r.audio_channels ? ` · ${r.audio_channels}ch${r.audio_codec ? ` ${r.audio_codec}` : ""}` : " · no audio"}
+                          {r.is_interlaced ? " · interlaced" : ""}
                           {r.recorder_label ? ` · ${r.recorder_label}` : ""}
-                          {r.confidence != null ? ` · Confidence ${pct(r.confidence * 100)}` : ""}
+                          {r.confidence != null ? ` · ${pct(r.confidence * 100)} confidence` : ""}
                         </p>
-                        <ul className="mt-2 space-y-0.5 text-xs text-muted">
-                          {r.evidence.map((e, i) => (
-                            <li key={i}>· {e.detail}</li>
-                          ))}
-                        </ul>
+                        {r.evidence.length > 0 ? (
+                          <ul className="mt-2 space-y-0.5 text-[11px] text-muted/50">
+                            {r.evidence.map((e, i) => (
+                              <li key={i}>· {e.detail}</li>
+                            ))}
+                          </ul>
+                        ) : null}
                       </div>
-                      <div className="flex min-w-56 flex-col gap-2">
+                      <div className="flex w-56 shrink-0 flex-col gap-2">
                         <select
                           className={inputClass()}
                           value={selectValue}
@@ -114,22 +107,17 @@ export function ReviewScreen({
                         >
                           <option value="">Assign type…</option>
                           {sortedTypes.map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {t.label}
-                            </option>
+                            <option key={t.id} value={t.id}>{t.label}</option>
                           ))}
                           <option value="__custom__">Custom type…</option>
                         </select>
                         {customFor === r.id || (r.classification && !known) ? (
-                          <div className="flex gap-2">
+                          <div className="flex gap-1.5">
                             <input
                               className={inputClass()}
-                              placeholder="e.g. CAM13 or HANDHELD"
+                              placeholder="e.g. CAM13"
                               value={customFor === r.id ? customValue : r.classification || ""}
-                              onChange={(e) => {
-                                setCustomFor(r.id);
-                                setCustomValue(e.target.value);
-                              }}
+                              onChange={(e) => { setCustomFor(r.id); setCustomValue(e.target.value); }}
                               onKeyDown={async (e) => {
                                 if (e.key === "Enter" && customValue.trim()) {
                                   await onChangeType(r.id, customValue.trim(), rememberId === r.id);
@@ -139,6 +127,7 @@ export function ReviewScreen({
                               }}
                             />
                             <GhostButton
+                              size="sm"
                               onClick={async () => {
                                 if (!customValue.trim()) return;
                                 await onChangeType(r.id, customValue.trim(), rememberId === r.id);
@@ -150,15 +139,17 @@ export function ReviewScreen({
                             </GhostButton>
                           </div>
                         ) : null}
-                        <label className="flex items-center gap-2 text-xs text-muted">
+                        <label className="flex items-center gap-2 text-[11px] text-muted/60">
                           <input
                             type="checkbox"
+                            className="accent-gold"
                             checked={rememberId === r.id}
                             onChange={(e) => setRememberId(e.target.checked ? r.id : null)}
                           />
                           Remember this recorder
                         </label>
                         <GhostButton
+                          size="sm"
                           onClick={async () => {
                             const frames = await onPreview(r);
                             setPreview({ rec: r, frames });
@@ -168,7 +159,7 @@ export function ReviewScreen({
                         </GhostButton>
                       </div>
                     </div>
-                  </article>
+                  </Card>
                 );
               })}
             </div>
@@ -188,25 +179,25 @@ export function ReviewScreen({
         </PrimaryButton>
       </div>
 
+      {/* Preview modal */}
       {preview ? (
         <div
-          className="fixed inset-0 z-20 flex items-center justify-center bg-black/70 p-6"
+          className="fixed inset-0 z-20 flex items-center justify-center bg-black/80 backdrop-blur-sm p-6"
           onClick={() => setPreview(null)}
         >
-          <div
-            className="max-h-[90vh] max-w-4xl overflow-auto rounded-xl border border-line bg-panel p-5"
-            onClick={(e) => e.stopPropagation()}
+          <Card
+            className="max-h-[90vh] max-w-4xl overflow-auto p-5"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between" onClick={(e) => e.stopPropagation()}>
               <h2 className="text-lg font-semibold">{preview.rec.original_filename}</h2>
-              <GhostButton onClick={() => setPreview(null)}>Close</GhostButton>
+              <GhostButton size="sm" onClick={() => setPreview(null)}>Close</GhostButton>
             </div>
-            <div className="mt-4 grid grid-cols-2 gap-3">
+            <div className="mt-4 grid grid-cols-2 gap-3" onClick={(e) => e.stopPropagation()}>
               {preview.frames.map((f) => (
                 <img key={f.timestamp_ms} src={f.data_url} alt="" className="rounded-lg border border-line" />
               ))}
             </div>
-          </div>
+          </Card>
         </div>
       ) : null}
     </div>

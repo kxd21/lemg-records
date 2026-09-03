@@ -59,10 +59,10 @@ export function ShowInfoScreen({
       : name.trim().length > 0 && !!startDate && endDate >= startDate;
 
   return (
-    <div className="mx-auto max-w-2xl p-8">
-      <GhostButton onClick={onBack}>Back</GhostButton>
-      <h1 className="mt-8 text-3xl font-semibold">Attach media to a show</h1>
-      <p className="mt-2 text-sm text-muted">
+    <div className="mx-auto max-w-2xl px-6 py-8">
+      <GhostButton size="sm" onClick={onBack}>← Back</GhostButton>
+      <h1 className="mt-8 text-2xl font-semibold">Attach media to a show</h1>
+      <p className="mt-1 text-sm text-muted/70">
         Source: {volume.media_name || volume.name}
         {selectedCount ? ` · ${selectedCount} folder${selectedCount === 1 ? "" : "s"} selected` : ""}.
         An SSD is provenance only — it does not own the show or its sessions.
@@ -210,8 +210,8 @@ export function ShowInfoScreen({
 export function AnalysisScreen({ count }: { count?: number }) {
   return (
     <div className="flex h-full flex-col items-center justify-center p-8 text-center">
-      <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-gold">Analyzing media</p>
-      <h1 className="mt-3 text-3xl font-semibold">Reading metadata</h1>
+      <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-gold/80">Analyzing media</p>
+      <h1 className="mt-3 text-2xl font-semibold">Reading metadata</h1>
       <p className="mt-3 max-w-md text-sm text-muted">
         Scanning the drive read-only. Recorder hints are suggestions only. You will confirm every classification before transcode.
         {count ? ` ${count} files.` : ""}

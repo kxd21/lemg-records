@@ -2,17 +2,17 @@
 
 @theme {
   --font-sans: "Avenir Next", "SF Pro Display", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
-  --color-ink: #0b0b0d;
-  --color-panel: #141418;
-  --color-panel-2: #1b1b21;
-  --color-line: #2a2a32;
-  --color-muted: #8b8b96;
-  --color-text: #f4f4f6;
+  --color-ink: #09090b;
+  --color-panel: #111114;
+  --color-panel-2: #19191e;
+  --color-line: #25252d;
+  --color-muted: #71717a;
+  --color-text: #f4f4f5;
   --color-gold: #d4a017;
   --color-gold-2: #f0c14b;
-  --color-ok: #3dd68c;
-  --color-warn: #f0c14b;
-  --color-bad: #ff6b6b;
+  --color-ok: #34d399;
+  --color-warn: #fbbf24;
+  --color-bad: #f87171;
 }
 
 html,
@@ -27,6 +27,8 @@ body {
   margin: 0;
   font-feature-settings: "ss01" on;
   letter-spacing: -0.011em;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 button,
@@ -36,11 +38,36 @@ textarea {
   font: inherit;
 }
 
+/* Smooth transitions on interactive elements */
+button,
+a {
+  transition: all 0.15s ease;
+}
+
+/* Custom scrollbar */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #33333c;
-  border-radius: 8px;
+  background: #27272a;
+  border-radius: 99px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3f3f46;
+}
+
+/* Focus rings */
+:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Selection */
+::selection {
+  background: rgba(212, 160, 23, 0.3);
 }

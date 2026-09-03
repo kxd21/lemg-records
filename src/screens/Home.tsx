@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { bytes } from "../lib/format";
 import type { DetectedVolume, DriveSession, HomeState, IngestListItem } from "../lib/api";
 import { api } from "../lib/api";
-import { GhostButton, PrimaryButton, StatusPill } from "../components/ui";
+import { Card, EmptyState, GhostButton, PrimaryButton, SectionHeader, StatusPill } from "../components/ui";
 import { UpdateBanner } from "../components/UpdateBanner";
 
 export function HomeScreen({
@@ -26,91 +26,79 @@ export function HomeScreen({
   const hasProblems = home.problems.length > 0;
   const hasActive = home.active_ingests.length > 0;
 
+  const engineOk = !!home.media_engine?.healthy || home.ffmpeg_ok;
   const engineLabel = home.media_engine?.healthy
-    ? home.media_engine.videotoolbox_ok
-      ? "VT Ready"
-      : "SW Ready"
-    : home.ffmpeg_ok
-      ? "Degraded"
-      : "Missing";
+    ? home.media_engine.videotoolbox_ok ? "Hardware" : "Software"
+    : home.ffmpeg_ok ? "Degraded" : "Missing";
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6 px-6 py-8">
-      {/* ── Header ── */}
+    <div className="mx-auto flex max-w-4xl flex-col gap-5 px-6 py-8">
+      {/* Header */}
       <header className="flex items-center justify-between">
         <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-gold">
-            LEMG Records
-          </p>
+          <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-gold/80">LEMG Records</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-            {hasActive ? "Working" : waiting.length > 0 ? "Media detected" : "Waiting for media"}
+            {hasActive ? "Working" : waiting.length > 0 ? "Media detected" : "Ready"}
           </h1>
         </div>
-        <div className="flex gap-2">
-          <GhostButton onClick={onCommandCenter}>Command Center</GhostButton>
-          <GhostButton onClick={onSettings}>Settings</GhostButton>
+        <div className="flex gap-1.5">
+          <GhostButton size="sm" onClick={onCommandCenter}>Command Center</GhostButton>
+          <GhostButton size="sm" onClick={onSettings}>Settings</GhostButton>
         </div>
       </header>
 
-      {/* ── System status bar ── */}
-      <div className="flex items-center gap-2 text-xs">
-        <Dot ok={!!home.media_engine?.healthy || home.ffmpeg_ok} />
-        <span className="text-muted">Engine {engineLabel}</span>
-        <span className="text-muted/40">·</span>
-        <Dot ok={home.dropbox_connected} />
-        <span className="text-muted">{home.dropbox_connected ? "Dropbox" : "Dropbox off"}</span>
-        <span className="text-muted/40">·</span>
-        <Dot ok={home.nas_available} />
-        <span className="text-muted">
-          {!home.nas_configured ? "NAS not set" : home.nas_available ? "NAS" : "NAS offline"}
-        </span>
+      {/* Status strip */}
+      <div className="flex items-center gap-4 rounded-lg border border-line bg-panel px-4 py-2">
+        <StatusDot ok={engineOk} label={`Engine ${engineLabel}`} />
+        <div className="h-3 w-px bg-line" />
+        <StatusDot ok={home.dropbox_connected} label={home.dropbox_connected ? "Dropbox" : "Dropbox off"} />
+        <div className="h-3 w-px bg-line" />
+        <StatusDot
+          ok={home.nas_available}
+          label={!home.nas_configured ? "NAS not set" : home.nas_available ? "NAS online" : "NAS offline"}
+        />
       </div>
 
-      {/* ── OTA update banner ── */}
       <UpdateBanner />
 
-      {/* ── Engine warning (only if broken) ── */}
-      {(home.media_engine && !home.media_engine.healthy) || !home.ffmpeg_ok ? (
-        <div className="rounded-lg border border-bad/40 bg-bad/10 px-4 py-2.5 text-sm text-bad">
-          Media engine unavailable — transcoding is blocked.{" "}
-          <span className="text-bad/70">{home.media_engine?.message || home.ffmpeg_error}</span>
+      {/* Engine error */}
+      {!engineOk ? (
+        <div className="rounded-lg border border-bad/30 bg-bad/5 px-4 py-3 text-sm">
+          <p className="font-medium text-bad">Media engine unavailable</p>
+          <p className="mt-0.5 text-xs text-bad/70">{home.media_engine?.message || home.ffmpeg_error}</p>
         </div>
       ) : null}
 
-      {/* ── Problems banner (only if any) ── */}
+      {/* Problems */}
       {hasProblems ? (
         <section>
-          <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-bad">
-            {home.problems.length} problem{home.problems.length === 1 ? "" : "s"}
-          </h2>
-          <div className="divide-y divide-bad/20 rounded-xl border border-bad/30 bg-bad/5">
+          <SectionHeader>
+            <span className="text-bad">{home.problems.length} problem{home.problems.length === 1 ? "" : "s"}</span>
+          </SectionHeader>
+          <Card className="divide-y divide-bad/10 border-bad/30 bg-bad/5">
             {home.problems.map((i) => (
               <IngestRow key={i.id} item={i} onOpen={onOpenIngest} />
             ))}
-          </div>
+          </Card>
         </section>
       ) : null}
 
-      {/* ── Detected volumes ── */}
+      {/* Detected volumes */}
       {waiting.length > 0 ? (
         <section>
-          <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
-            New media
-          </h2>
+          <SectionHeader>New media</SectionHeader>
           <div className="grid gap-2">
             {waiting.map((v) => (
               <button
                 key={v.mount_path}
                 onClick={() => onSelectVolume(v)}
-                className="flex items-center justify-between rounded-xl border border-line bg-panel px-4 py-3 text-left hover:border-gold/60"
+                className="group flex items-center justify-between rounded-xl border border-line bg-panel px-4 py-3.5 text-left transition-colors hover:border-gold/40 hover:bg-panel-2"
               >
                 <div className="min-w-0">
-                  <p className="font-medium">{v.media_name || v.name}</p>
+                  <p className="font-medium group-hover:text-gold">{v.media_name || v.name}</p>
                   <p className="mt-0.5 text-xs text-muted">
-                    {bytes(v.capacity_bytes)} · {v.protocol || "Volume"}
-                    {v.media_file_count
-                      ? ` · ${v.media_file_count} files`
-                      : ""}
+                    {bytes(v.capacity_bytes)} · {v.protocol || "USB"}
+                    {v.media_file_count ? ` · ${v.media_file_count} files` : ""}
                   </p>
                 </div>
                 <StatusPill status="Detected" />
@@ -119,104 +107,90 @@ export function HomeScreen({
           </div>
         </section>
       ) : !hasActive ? (
-        <div className="rounded-xl border border-dashed border-line px-6 py-12 text-center text-sm text-muted">
-          Connect a USB or Thunderbolt SSD to get started.
-        </div>
+        <EmptyState>Connect a USB or Thunderbolt SSD to get started.</EmptyState>
       ) : null}
 
-      {/* ── Active transfers ── */}
+      {/* Active */}
       {hasActive ? (
         <section>
-          <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
-            Active
-          </h2>
-          <div className="divide-y divide-line rounded-xl border border-line bg-panel">
+          <SectionHeader>Active</SectionHeader>
+          <Card className="divide-y divide-line">
             {home.active_ingests.map((i) => (
               <IngestRow key={i.id} item={i} onOpen={onOpenIngest} />
             ))}
-          </div>
+          </Card>
         </section>
       ) : null}
 
-      {/* ── Shows ── */}
+      {/* Shows */}
       {(home.shows || []).length > 0 ? (
         <section>
-          <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
-            Shows
-          </h2>
-          <div className="divide-y divide-line rounded-xl border border-line bg-panel">
+          <SectionHeader>Shows</SectionHeader>
+          <Card className="divide-y divide-line">
             {(home.shows || []).map((s) => (
               <button
                 key={s.id}
                 onClick={() => onOpenShow(s.id)}
-                className="flex w-full items-center justify-between px-4 py-2.5 text-left hover:bg-panel-2"
+                className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-panel-2"
               >
                 <div className="min-w-0">
                   <p className="font-medium">{s.name}</p>
                   <p className="text-xs text-muted">
                     {s.start_date}
                     {s.end_date !== s.start_date ? ` → ${s.end_date}` : ""}
-                    {" · "}
-                    {s.received}/{s.expected} received
+                    {" · "}{s.received}/{s.expected} received
                     {s.missing > 0 ? ` · ${s.missing} missing` : ""}
                   </p>
                 </div>
                 <StatusPill status={s.missing > 0 ? "Missing" : "Healthy"} />
               </button>
             ))}
-          </div>
+          </Card>
         </section>
       ) : null}
 
-      {/* ── Recent (collapsed to save space when empty) ── */}
+      {/* Recent */}
       {home.recent_ingests.length > 0 ? (
         <section>
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">
-              Recent
-            </h2>
-            <button
-              onClick={async () => {
-                await api.clearRecents();
-                onClearRecents?.();
-              }}
-              className="text-[11px] text-muted hover:text-text"
-            >
-              Clear
-            </button>
-          </div>
-          <div className="divide-y divide-line rounded-xl border border-line bg-panel">
+          <SectionHeader
+            action={
+              <button
+                onClick={async () => { await api.clearRecents(); onClearRecents?.(); }}
+                className="text-[11px] text-muted/60 transition-colors hover:text-text"
+              >
+                Clear
+              </button>
+            }
+          >
+            Recent
+          </SectionHeader>
+          <Card className="divide-y divide-line">
             {home.recent_ingests.map((i) => (
               <IngestRow key={i.id} item={i} onOpen={onOpenIngest} />
             ))}
-          </div>
+          </Card>
         </section>
       ) : null}
     </div>
   );
 }
 
-/* ── Small helpers ── */
+/* ── Helpers ── */
 
-function Dot({ ok }: { ok: boolean }) {
+function StatusDot({ ok, label }: { ok: boolean; label: string }) {
   return (
-    <span
-      className={`inline-block h-1.5 w-1.5 rounded-full ${ok ? "bg-ok" : "bg-warn"}`}
-    />
+    <div className="flex items-center gap-1.5 text-xs">
+      <span className={`inline-block h-1.5 w-1.5 rounded-full ${ok ? "bg-ok shadow-[0_0_4px] shadow-ok/40" : "bg-warn shadow-[0_0_4px] shadow-warn/40"}`} />
+      <span className="text-muted">{label}</span>
+    </div>
   );
 }
 
-function IngestRow({
-  item,
-  onOpen,
-}: {
-  item: IngestListItem;
-  onOpen: (id: number) => void;
-}) {
+function IngestRow({ item, onOpen }: { item: IngestListItem; onOpen: (id: number) => void }) {
   return (
     <button
       onClick={() => onOpen(item.id)}
-      className="flex w-full items-center justify-between px-4 py-2.5 text-left hover:bg-panel-2"
+      className="flex w-full items-center justify-between px-4 py-3 text-left transition-colors hover:bg-panel-2"
     >
       <div className="min-w-0">
         <p className="font-medium">{item.show_name || "Untitled show"}</p>
@@ -229,7 +203,7 @@ function IngestRow({
   );
 }
 
-/* ── MediaDetectedScreen (unchanged) ── */
+/* ── MediaDetectedScreen ── */
 
 export function MediaDetectedScreen({
   volume,
@@ -264,42 +238,42 @@ export function MediaDetectedScreen({
   }
 
   return (
-    <div className="mx-auto max-w-3xl p-8">
-      <GhostButton onClick={onBack}>Home</GhostButton>
-      <p className="mt-8 text-[11px] font-semibold uppercase tracking-[0.22em] text-gold">New media detected</p>
-      <h1 className="mt-2 text-3xl font-semibold">{volume.media_name || volume.name}</h1>
-      <p className="mt-2 text-muted">
-        {bytes(volume.capacity_bytes)} · {bytes(volume.used_bytes)} used
-      </p>
-      <div className="mt-8 rounded-xl border border-line bg-panel p-5">
-        <p className="text-sm text-muted">Potential recordings found</p>
-        <p className="mt-2 text-2xl font-semibold">
-          {volume.media_file_count} files across {Math.max(sessions.length, 1)} folder
-          {sessions.length === 1 ? "" : "s"}
-        </p>
-        {inspecting ? <p className="mt-3 text-sm text-muted">Scanning folders…</p> : null}
+    <div className="mx-auto max-w-3xl px-6 py-8">
+      <GhostButton size="sm" onClick={onBack}>← Home</GhostButton>
+
+      <div className="mt-8">
+        <p className="text-[10px] font-bold uppercase tracking-[0.25em] text-gold/80">New media detected</p>
+        <h1 className="mt-2 text-2xl font-semibold">{volume.media_name || volume.name}</h1>
+        <p className="mt-1 text-sm text-muted">{bytes(volume.capacity_bytes)} · {bytes(volume.used_bytes)} used</p>
       </div>
 
+      <Card className="mt-6 p-5">
+        <p className="text-sm text-muted">Potential recordings</p>
+        <p className="mt-1 text-2xl font-semibold">
+          {volume.media_file_count} <span className="text-lg font-normal text-muted">files across {Math.max(sessions.length, 1)} folder{sessions.length === 1 ? "" : "s"}</span>
+        </p>
+        {inspecting ? <p className="mt-2 text-sm text-gold/70">Scanning…</p> : null}
+      </Card>
+
       {multiple ? (
-        <div className="mt-6 rounded-lg border border-warn/40 bg-warn/10 p-4 text-sm">
-          <p className="font-semibold text-warn">This drive looks like it has more than one show.</p>
-          <p className="mt-2 text-muted">
-            Select only the folders for this ingest. Leave the other show on the SSD and run a second ingest when this one is done.
-          </p>
+        <div className="mt-5 rounded-lg border border-warn/30 bg-warn/5 px-4 py-3 text-sm">
+          <p className="font-medium text-warn">Multiple shows detected</p>
+          <p className="mt-0.5 text-xs text-muted">Select only the folders for this ingest.</p>
         </div>
       ) : null}
 
       {sessions.length > 0 ? (
         <section className="mt-6">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">Folders on this drive</h2>
-            {multiple ? (
-              <div className="flex gap-2">
-                <GhostButton onClick={() => setSelected(sessions.map((s) => s.id))}>Select all</GhostButton>
-                <GhostButton onClick={() => setSelected([])}>Clear</GhostButton>
+          <SectionHeader
+            action={multiple ? (
+              <div className="flex gap-1.5">
+                <GhostButton size="sm" onClick={() => setSelected(sessions.map((s) => s.id))}>All</GhostButton>
+                <GhostButton size="sm" onClick={() => setSelected([])}>None</GhostButton>
               </div>
-            ) : null}
-          </div>
+            ) : undefined}
+          >
+            Folders
+          </SectionHeader>
           <div className="grid gap-2">
             {sessions.map((session) => (
               <SessionRow
@@ -313,12 +287,10 @@ export function MediaDetectedScreen({
         </section>
       ) : null}
 
-      <p className="mt-6 text-sm text-muted">
-        {selected.length === 0
-          ? "Select at least one folder to continue."
-          : `${selectedCount} files selected for this show.`}
-      </p>
-      <div className="mt-4">
+      <div className="mt-6 flex items-center justify-between">
+        <p className="text-sm text-muted">
+          {selected.length === 0 ? "Select folders to continue." : `${selectedCount} files selected`}
+        </p>
         <PrimaryButton disabled={selected.length === 0 || inspecting} onClick={() => onStart(selected)}>
           Start ingest
         </PrimaryButton>
@@ -327,31 +299,25 @@ export function MediaDetectedScreen({
   );
 }
 
-function SessionRow({
-  session,
-  checked,
-  onToggle,
-}: {
-  session: DriveSession;
-  checked: boolean;
-  onToggle: () => void;
-}) {
+function SessionRow({ session, checked, onToggle }: { session: DriveSession; checked: boolean; onToggle: () => void }) {
   return (
     <label
-      className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 ${checked ? "border-gold/60 bg-panel" : "border-line bg-panel"}`}
+      className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${
+        checked ? "border-gold/40 bg-panel-2" : "border-line bg-panel hover:border-line hover:bg-panel-2"
+      }`}
     >
-      <input type="checkbox" className="mt-1" checked={checked} onChange={onToggle} />
+      <input type="checkbox" className="mt-0.5 accent-gold" checked={checked} onChange={onToggle} />
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-3">
           <p className="font-medium">{session.label}</p>
           {session.already_ingested ? <StatusPill status="Already ingested" /> : null}
         </div>
-        <p className="mt-1 text-sm text-muted">
+        <p className="mt-0.5 text-xs text-muted">
           {session.file_count} files · {bytes(session.bytes)}
-          {session.previous_show_name ? ` · previously ${session.previous_show_name}` : ""}
+          {session.previous_show_name ? ` · prev: ${session.previous_show_name}` : ""}
         </p>
         {session.sample_names.length > 0 ? (
-          <p className="mt-1 truncate text-xs text-muted">{session.sample_names.join(" · ")}</p>
+          <p className="mt-0.5 truncate text-[11px] text-muted/50">{session.sample_names.join(" · ")}</p>
         ) : null}
       </div>
     </label>
