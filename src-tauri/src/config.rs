@@ -39,6 +39,9 @@ pub struct AppConfig {
     pub ffmpeg_path: String,
     pub ffprobe_path: String,
     pub dropbox_app_key: String,
+    /// Optional. Needed if the Dropbox app is a confidential client (has an App secret).
+    #[serde(default)]
+    pub dropbox_app_secret: String,
     pub concurrent_transcodes: u32,
     pub space_headroom_percent: u32,
     /// Fixed free-space floor beyond percentage headroom (default 100 GB).
@@ -62,6 +65,7 @@ impl Default for AppConfig {
             ffmpeg_path: String::new(),
             ffprobe_path: String::new(),
             dropbox_app_key: std::env::var("DROPBOX_APP_KEY").unwrap_or_default(),
+            dropbox_app_secret: std::env::var("DROPBOX_APP_SECRET").unwrap_or_default(),
             concurrent_transcodes: 1,
             space_headroom_percent: 20,
             space_safety_reserve_bytes: 100 * 1024 * 1024 * 1024, // 100 GB

@@ -323,20 +323,73 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
 
       <section className="mt-6 rounded-2xl border border-white/[0.06] bg-panel/90 p-6">
         <h2 className="text-base font-semibold tracking-tight">Dropbox</h2>
+        <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs text-muted">
+          <li>
+            Open{" "}
+            <span className="text-text/80">dropbox.com/developers/apps</span>, create a Scoped app
+            with Full Dropbox access.
+          </li>
+          <li>
+            Permissions tab: enable <span className="text-text/80">account_info.read</span>,{" "}
+            <span className="text-text/80">files.content.write</span>,{" "}
+            <span className="text-text/80">files.content.read</span>,{" "}
+            <span className="text-text/80">files.metadata.read</span> — then Submit.
+          </li>
+          <li>
+            Settings → OAuth 2 → Redirect URIs: paste the URI below exactly, then Add / Save.
+          </li>
+          <li>
+            Paste App key (and App secret if shown). Click <span className="text-text/80">Connect Dropbox</span>{" "}
+            — keep this window open while you approve in the browser.
+          </li>
+        </ol>
         <div className="mt-4 grid gap-4">
-          <Field
-            label="Dropbox app key"
-            hint="Create a Dropbox app (Scoped access). Add this exact redirect URI under OAuth 2:"
-          >
+          <Field label="Dropbox app key" hint="From the Dropbox app console — App key, not the redirect URI.">
             <input
               className={inputClass()}
               value={config.dropbox_app_key}
-              onChange={(e) => setConfig({ ...config, dropbox_app_key: e.target.value })}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setConfig({ ...config, dropbox_app_key: e.target.value.trim() })}
             />
           </Field>
-          <p className="rounded-lg border border-line bg-panel-2 px-3 py-2 font-mono text-xs text-muted">
-            {dropboxProbe?.redirect_uri || "http://127.0.0.1:53682/oauth"}
-          </p>
+          <Field
+            label="Dropbox app secret"
+            hint="Optional for pure PKCE apps. If Connect fails with invalid_client, paste the App secret here."
+          >
+            <input
+              className={inputClass()}
+              type="password"
+              value={config.dropbox_app_secret || ""}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => setConfig({ ...config, dropbox_app_secret: e.target.value.trim() })}
+            />
+          </Field>
+          <div>
+            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
+              Redirect URI (must match Dropbox exactly)
+            </p>
+            <div className="flex items-center gap-2">
+              <p className="flex-1 rounded-lg border border-line bg-panel-2 px-3 py-2 font-mono text-xs text-text">
+                {dropboxProbe?.redirect_uri || "http://127.0.0.1:53682/oauth"}
+              </p>
+              <GhostButton
+                size="sm"
+                onClick={async () => {
+                  const uri = dropboxProbe?.redirect_uri || "http://127.0.0.1:53682/oauth";
+                  try {
+                    await navigator.clipboard.writeText(uri);
+                    setMsg("Redirect URI copied.");
+                  } catch {
+                    setMsg(`Copy this URI manually: ${uri}`);
+                  }
+                }}
+              >
+                Copy
+              </GhostButton>
+            </div>
+          </div>
           <Field
             label="Dropbox folder template"
             hint="Same year/quarter layout. A Preview still is uploaded next to each export."
@@ -355,7 +408,10 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                 setMsg(null);
                 try {
                   await api.saveConfig(config);
-                  const probe = await api.dropboxConnect(config.dropbox_app_key);
+                  const probe = await api.dropboxConnect(
+                    config.dropbox_app_key,
+                    config.dropbox_app_secret || undefined,
+                  );
                   setDropboxProbe(probe);
                   setMsg(probe.connected ? "Dropbox connected." : probe.message);
                 } catch (e) {

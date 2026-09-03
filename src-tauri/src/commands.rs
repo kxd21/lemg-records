@@ -77,6 +77,7 @@ pub fn get_config(app: AppHandle) -> AppConfig {
 #[tauri::command]
 pub fn save_config(app: AppHandle, config: AppConfig) -> Result<(), String> {
     let state = state(&app);
+    dropbox_delivery::store_app_secret(&config.dropbox_app_secret);
     config.save(&state.paths.config_path).map_err(|e| e.to_string())?;
     *state.config.write() = config;
     state.wake();
@@ -594,21 +595,53 @@ pub fn dropbox_status(app: AppHandle) -> dropbox_delivery::DropboxProbe {
 }
 
 #[tauri::command]
-pub fn dropbox_connect(app: AppHandle, app_key: Option<String>) -> Result<dropbox_delivery::DropboxProbe, String> {
+pub fn dropbox_connect(
+    app: AppHandle,
+    app_key: Option<String>,
+    app_secret: Option<String>,
+) -> Result<dropbox_delivery::DropboxProbe, String> {
     let state = state(&app);
     if let Some(key) = app_key.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
         let mut cfg = state.config.read().clone();
         cfg.dropbox_app_key = key;
+        if let Some(secret) = app_secret.as_ref() {
+            cfg.dropbox_app_secret = secret.trim().to_string();
+        }
+        cfg.save(&state.paths.config_path).map_err(|e| e.to_string())?;
+        *state.config.write() = cfg;
+    } else if let Some(secret) = app_secret.as_ref().map(|s| s.trim().to_string()) {
+        let mut cfg = state.config.read().clone();
+        cfg.dropbox_app_secret = secret;
         cfg.save(&state.paths.config_path).map_err(|e| e.to_string())?;
         *state.config.write() = cfg;
     }
     let key = state.config.read().dropbox_app_key.clone();
+    let secret = {
+        let s = app_secret
+            .as_ref()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| state.config.read().dropbox_app_secret.clone());
+        if s.is_empty() {
+            None
+        } else {
+            Some(s)
+        }
+    };
     let handle = app.clone();
-    dropbox_delivery::connect(&key, |url| {
-        handle
-            .opener()
-            .open_url(url, None::<&str>)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+    dropbox_delivery::connect(&key, secret.as_deref(), |url| {
+        // Prefer macOS `open` so Dropbox always hits the system browser, not a webview.
+        let opened = std::process::Command::new("/usr/bin/open")
+            .arg(url)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !opened {
+            handle
+                .opener()
+                .open_url(url, None::<&str>)
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
         Ok(())
     })
     .map_err(|e| e.to_string())?;

@@ -250,6 +250,7 @@ export interface AppConfig {
   ffmpeg_path: string;
   ffprobe_path: string;
   dropbox_app_key: string;
+  dropbox_app_secret?: string;
   concurrent_transcodes: number;
   space_headroom_percent: number;
   media_extensions: string[];
@@ -330,8 +331,11 @@ export const api = {
     invoke<PreviewFrame[]>("preview_frames", { sourceFileId, ingestId }),
   previewVolumeFile: (mountPath: string, relativePath: string) =>
     invoke<PreviewFrame[]>("preview_volume_file", { mountPath, relativePath }),
-  dropboxConnect: (appKey?: string) =>
-    invoke<DropboxProbe>("dropbox_connect", { appKey: appKey ?? null }),
+  dropboxConnect: (appKey?: string, appSecret?: string) =>
+    invoke<DropboxProbe>("dropbox_connect", {
+      appKey: appKey ?? null,
+      appSecret: appSecret ?? null,
+    }),
   dropboxDisconnect: () => invoke<DropboxProbe>("dropbox_disconnect"),
   dropboxStatus: () => invoke<DropboxProbe>("dropbox_status"),
   testNas: (nasRoot?: string) => invoke<NasProbe>("test_nas", { nasRoot: nasRoot ?? null }),

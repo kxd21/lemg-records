@@ -15,6 +15,7 @@ use std::time::Duration;
 
 const KEYRING_SERVICE: &str = "com.lemg.records";
 const KEYRING_USER: &str = "dropbox-refresh";
+const KEYRING_SECRET: &str = "dropbox-app-secret";
 const CHUNK: usize = 8 * 1024 * 1024;
 /// Fixed loopback port so the Dropbox app redirect URI can be registered once.
 pub const OAUTH_PORT: u16 = 53682;
@@ -63,61 +64,88 @@ fn save_refresh(token: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn connect(app_key: &str, open_url: impl FnOnce(&str) -> Result<()>) -> Result<()> {
+fn save_secret(secret: &str) -> Result<()> {
+    let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_SECRET)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    if secret.trim().is_empty() {
+        let _ = entry.delete_credential();
+        return Ok(());
+    }
+    entry
+        .set_password(secret.trim())
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(())
+}
+
+/// Persist optional Dropbox app secret for token refresh (Keychain).
+pub fn store_app_secret(secret: &str) {
+    let _ = save_secret(secret);
+}
+
+fn load_secret() -> Option<String> {
+    keyring::Entry::new(KEYRING_SERVICE, KEYRING_SECRET)
+        .ok()
+        .and_then(|e| e.get_password().ok())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn connect(app_key: &str, app_secret: Option<&str>, open_url: impl FnOnce(&str) -> Result<()>) -> Result<()> {
     if app_key.trim().is_empty() {
         bail!("Set a Dropbox app key in Settings first");
     }
+    // Bind IPv4 loopback. Also try IPv6 so Safari/Chrome localhost redirects are caught.
     let listener = match TcpListener::bind(("127.0.0.1", OAUTH_PORT)) {
         Ok(l) => l,
         Err(e) => bail!(
             "Could not bind Dropbox OAuth on port {OAUTH_PORT} ({e}). Close anything using that port and try again."
         ),
     };
+    let v6 = TcpListener::bind(("::1", OAUTH_PORT)).ok();
     let redirect = OAUTH_REDIRECT.to_string();
     let mut verifier_bytes = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut verifier_bytes);
     let verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let scopes = "account_info.read files.content.write files.content.read files.metadata.read";
     let url = format!(
-        "https://www.dropbox.com/oauth2/authorize?client_id={}&response_type=code&token_access_type=offline&code_challenge={}&code_challenge_method=S256&redirect_uri={}",
+        "https://www.dropbox.com/oauth2/authorize?client_id={}&response_type=code&token_access_type=offline&code_challenge={}&code_challenge_method=S256&redirect_uri={}&scope={}",
         urlencoding::encode(app_key.trim()),
         challenge,
-        urlencoding::encode(&redirect)
+        urlencoding::encode(&redirect),
+        urlencoding::encode(scopes)
     );
     open_url(&url)?;
 
     listener.set_nonblocking(true)?;
+    if let Some(ref v6) = v6 {
+        let _ = v6.set_nonblocking(true);
+    }
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let started = std::time::Instant::now();
         loop {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    use std::io::{Read as IoRead, Write};
-                    let _ = stream.set_nonblocking(false);
-                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-                    let mut buf = [0u8; 8192];
-                    let n = stream.read(&mut buf).unwrap_or(0);
-                    let req = String::from_utf8_lossy(&buf[..n]).into_owned();
-                    let body = b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:system-ui;padding:40px;background:#111;color:#eee\"><h1>LEMG Records</h1><p>Dropbox connected. You can close this window and return to the app.</p></body></html>";
-                    let _ = stream.write_all(body);
+            if let Some(req) = try_accept(&listener) {
+                if is_oauth_callback(&req) {
                     let _ = tx.send(Ok(req));
                     return;
                 }
-                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    if started.elapsed() > Duration::from_secs(180) {
-                        let _ = tx.send(Err(anyhow::anyhow!(
-                            "Dropbox sign-in timed out after 3 minutes. Click Connect Dropbox and try again."
-                        )));
+                // Ignore favicon / health probes; keep waiting for /oauth?code=
+            }
+            if let Some(ref v6) = v6 {
+                if let Some(req) = try_accept(v6) {
+                    if is_oauth_callback(&req) {
+                        let _ = tx.send(Ok(req));
                         return;
                     }
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                Err(e) => {
-                    let _ = tx.send(Err(anyhow::anyhow!("OAuth listener error: {e}")));
-                    return;
                 }
             }
+            if started.elapsed() > Duration::from_secs(180) {
+                let _ = tx.send(Err(anyhow::anyhow!(
+                    "Dropbox sign-in timed out after 3 minutes. Click Connect Dropbox again, then approve in the browser while this window stays open."
+                )));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(150));
         }
     });
 
@@ -129,11 +157,47 @@ pub fn connect(app_key: &str, open_url: impl FnOnce(&str) -> Result<()>) -> Resu
     }
     let code = parse_oauth_code(&req).ok_or_else(|| {
         anyhow::anyhow!(
-            "Dropbox did not return an auth code. Confirm the Dropbox app redirect URI is exactly {OAUTH_REDIRECT}"
+            "Dropbox did not return an auth code. In the Dropbox app console, OAuth 2 redirect URI must be exactly {OAUTH_REDIRECT} (no trailing slash, use 127.0.0.1 not localhost)."
         )
     })?;
-    exchange_code(app_key.trim(), &code, &redirect, &verifier)?;
+    let stored_secret = load_secret();
+    let secret = app_secret
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .or(stored_secret.as_deref());
+    exchange_code(app_key.trim(), secret, &code, &redirect, &verifier)?;
+    if let Some(s) = app_secret.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let _ = save_secret(s);
+    }
     Ok(())
+}
+
+fn try_accept(listener: &TcpListener) -> Option<String> {
+    match listener.accept() {
+        Ok((mut stream, _)) => {
+            use std::io::{Read as IoRead, Write};
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+            let mut buf = [0u8; 16384];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let body = if is_oauth_callback(&req) {
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n<html><body style=\"font-family:system-ui;padding:40px;background:#111;color:#eee\"><h1>LEMG Records</h1><p>Dropbox connected. You can close this tab and return to the app.</p></body></html>".as_slice()
+            } else {
+                b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".as_slice()
+            };
+            let _ = stream.write_all(body);
+            Some(req)
+        }
+        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => None,
+        Err(_) => None,
+    }
+}
+
+fn is_oauth_callback(req: &str) -> bool {
+    let first = req.lines().next().unwrap_or("");
+    let path = first.split_whitespace().nth(1).unwrap_or("");
+    path.contains("/oauth") && (path.contains("code=") || path.contains("error="))
 }
 
 fn parse_oauth_code(req: &str) -> Option<String> {
@@ -174,23 +238,42 @@ fn parse_oauth_error(req: &str) -> Option<String> {
     error.map(|e| desc.unwrap_or(e))
 }
 
-fn exchange_code(app_key: &str, code: &str, redirect: &str, verifier: &str) -> Result<()> {
+fn exchange_code(
+    app_key: &str,
+    app_secret: Option<&str>,
+    code: &str,
+    redirect: &str,
+    verifier: &str,
+) -> Result<()> {
     let client = Client::builder().timeout(Duration::from_secs(30)).build()?;
+    let secret = app_secret.map(|s| s.trim()).filter(|s| !s.is_empty());
+    let mut form = vec![
+        ("code", code.to_string()),
+        ("grant_type", "authorization_code".into()),
+        ("client_id", app_key.to_string()),
+        ("redirect_uri", redirect.to_string()),
+        ("code_verifier", verifier.to_string()),
+    ];
+    if let Some(secret) = secret {
+        form.push(("client_secret", secret.to_string()));
+    }
     let resp = client
         .post("https://api.dropboxapi.com/oauth2/token")
-        .form(&[
-            ("code", code),
-            ("grant_type", "authorization_code"),
-            ("client_id", app_key),
-            ("redirect_uri", redirect),
-            ("code_verifier", verifier),
-        ])
+        .form(&form)
         .send()?;
     if !resp.status().is_success() {
-        bail!(
-            "Dropbox token exchange failed: {}. Check the app key and that redirect URI {redirect} is registered.",
-            resp.text().unwrap_or_default()
-        );
+        let body = resp.text().unwrap_or_default();
+        if body.contains("invalid_client") || body.contains("invalid_app_key") {
+            bail!(
+                "Dropbox rejected this app key/secret. Paste the App key (and App secret if shown) from https://www.dropbox.com/developers/apps — not the redirect URI. Dropbox said: {body}"
+            );
+        }
+        if body.contains("redirect_uri") {
+            bail!(
+                "Redirect URI mismatch. In Dropbox, OAuth 2 redirect URIs must include exactly {redirect}. Dropbox said: {body}"
+            );
+        }
+        bail!("Dropbox token exchange failed: {body}");
     }
     let tok: TokenResponse = resp.json()?;
     if let Some(refresh) = tok.refresh_token {
@@ -202,25 +285,35 @@ fn exchange_code(app_key: &str, code: &str, redirect: &str, verifier: &str) -> R
     Ok(())
 }
 
-fn access_token(app_key: &str) -> Result<String> {
+fn access_token(app_key: &str, app_secret: Option<&str>) -> Result<String> {
     let refresh = load_refresh().ok_or_else(|| anyhow::anyhow!("Dropbox is not connected"))?;
     if app_key.trim().is_empty() {
         bail!("Dropbox app key is missing in Settings");
     }
     let client = Client::builder().timeout(Duration::from_secs(30)).build()?;
+    let secret = app_secret.map(|s| s.trim()).filter(|s| !s.is_empty());
+    let mut form = vec![
+        ("grant_type", "refresh_token".to_string()),
+        ("refresh_token", refresh),
+        ("client_id", app_key.trim().to_string()),
+    ];
+    if let Some(secret) = secret {
+        form.push(("client_secret", secret.to_string()));
+    }
     let resp = client
         .post("https://api.dropboxapi.com/oauth2/token")
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", &refresh),
-            ("client_id", app_key.trim()),
-        ])
+        .form(&form)
         .send()?;
     if !resp.status().is_success() {
-        bail!("Dropbox auth expired or app key mismatch. Reconnect in Settings.");
+        let body = resp.text().unwrap_or_default();
+        bail!("Dropbox auth expired or app key/secret mismatch. Reconnect in Settings. {body}");
     }
     let tok: TokenResponse = resp.json()?;
     Ok(tok.access_token)
+}
+
+fn token_for_app(app_key: &str) -> Result<String> {
+    access_token(app_key, load_secret().as_deref())
 }
 
 pub fn probe(app_key: &str) -> DropboxProbe {
@@ -260,7 +353,7 @@ pub fn probe(app_key: &str) -> DropboxProbe {
 }
 
 fn account_info(app_key: &str) -> Result<(String, Option<String>)> {
-    let token = access_token(app_key)?;
+    let token = token_for_app(app_key)?;
     let client = Client::builder().timeout(Duration::from_secs(20)).build()?;
     let resp = client
         .post("https://api.dropboxapi.com/2/users/get_current_account")
@@ -334,7 +427,7 @@ pub fn upload_file(
     if !local.exists() {
         bail!("Verified staging file is missing: {}", local.display());
     }
-    let token = access_token(app_key)?;
+    let token = token_for_app(app_key)?;
     let client = Client::builder()
         .timeout(Duration::from_secs(300))
         .build()?;

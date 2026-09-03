@@ -96,7 +96,7 @@ LATEST_JSON="$ROOT/latest.json"
 cat > "$LATEST_JSON" <<EOF
 {
   "version": "${VERSION}",
-  "notes": "LEMG Records v${VERSION} — Clear Recents, Home stays put, faster compression.",
+  "notes": "LEMG Records v${VERSION} — Dropbox connect fix (app secret, scopes, OAuth listener).",
   "pub_date": "${PUB_DATE}",
   "platforms": {
     "darwin-aarch64": {
@@ -126,7 +126,9 @@ UPLOAD_SIG="$BUNDLE_DIR/macos/LEMG.Records.app.tar.gz.sig"
 UPLOAD_DMG="$BUNDLE_DIR/dmg/LEMG.Records_${VERSION}_aarch64.dmg"
 cp "$TAR_GZ" "$UPLOAD_TAR"
 cp "$SIG_FILE" "$UPLOAD_SIG"
-cp "$DMG" "$UPLOAD_DMG"
+if [ "$DMG" != "$UPLOAD_DMG" ]; then
+  cp "$DMG" "$UPLOAD_DMG"
+fi
 
 if gh release view "$TAG" &>/dev/null; then
   gh release upload "$TAG" "$UPLOAD_TAR" "$UPLOAD_SIG" "$UPLOAD_DMG" "$LATEST_JSON" --clobber
