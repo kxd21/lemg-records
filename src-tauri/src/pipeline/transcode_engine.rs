@@ -4,7 +4,7 @@ use crate::state::JobControl;
 use anyhow::{bail, Result};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub struct TranscodeResult {
     pub output_path: PathBuf,
@@ -78,14 +78,26 @@ fn build_args(
     let deint = if interlaced { "yadif=0:-1:0," } else { "" };
     let vf = if config.encoding.pad {
         format!(
-            "{deint}scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p"
+            "{deint}scale={w}:{h}:force_original_aspect_ratio=decrease:flags=lanczos,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p"
         )
     } else {
-        format!("{deint}scale=-2:{h},format=yuv420p")
+        format!("{deint}scale=-2:{h}:flags=lanczos,format=yuv420p")
     };
     let mut args = vec![
         "-y".into(),
         "-hide_banner".into(),
+        "-nostdin".into(),
+        // Thread-based decoding for multi-core utilization
+        "-threads".into(),
+        "0".into(),
+    ];
+
+    // Hardware-accelerated decoding on macOS when using VT encoder
+    if hw {
+        args.extend(["-hwaccel".into(), "videotoolbox".into()]);
+    }
+
+    args.extend([
         "-i".into(),
         source.to_string_lossy().into_owned(),
         "-progress".into(),
@@ -95,24 +107,44 @@ fn build_args(
         "0:v:0".into(),
         "-vf".into(),
         vf,
-    ];
+    ]);
     if hw {
         args.extend([
             "-c:v".into(),
             "h264_videotoolbox".into(),
             "-b:v".into(),
             config.encoding.video_bitrate.clone(),
+            // Realtime priority — maximise throughput on Apple Silicon
+            "-realtime".into(),
+            "0".into(),
             "-allow_sw".into(),
             "1".into(),
+            // Profile and level for wide compatibility
+            "-profile:v".into(),
+            "high".into(),
+            "-level".into(),
+            "4.1".into(),
         ]);
     } else {
+        let num_cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        // Use faster preset on machines with fewer cores, medium otherwise
+        let preset = if num_cpus >= 8 { "medium" } else { "faster" };
         args.extend([
             "-c:v".into(),
             "libx264".into(),
             "-preset".into(),
-            "medium".into(),
+            preset.into(),
             "-crf".into(),
             config.encoding.crf.to_string(),
+            "-profile:v".into(),
+            "high".into(),
+            "-level".into(),
+            "4.1".into(),
+            // x264 threading: let it auto-detect
+            "-x264-params".into(),
+            format!("threads={num_cpus}:lookahead_threads=2"),
         ]);
     }
     if has_audio {
@@ -160,6 +192,10 @@ fn run_ffmpeg(
     let reader = BufReader::new(stdout);
     let started = Instant::now();
     let mut last_out_ms: i64 = 0;
+    // Throttle progress callbacks to avoid flooding the UI and DB (~4 Hz)
+    let mut last_report = Instant::now();
+    let report_interval = Duration::from_millis(250);
+
     for line in reader.lines() {
         if control.is_cancelled(recording_id) || control.is_paused() {
             let _ = child.kill();
@@ -172,25 +208,27 @@ fn run_ffmpeg(
         }
         let Ok(line) = line else { continue };
         if let Some(v) = line.strip_prefix("out_time_ms=") {
-            if let Ok(ms) = v.parse::<i64>() {
-                last_out_ms = ms / 1000; // ffmpeg reports microseconds in out_time_ms on some versions
+            if let Ok(us) = v.parse::<i64>() {
                 // FFmpeg -progress out_time_ms is microseconds
-                let done_ms = ms / 1000;
+                let done_ms = us / 1000;
                 last_out_ms = done_ms;
                 if let Some(total) = duration_ms.filter(|d| *d > 0) {
-                    let pct = ((done_ms as f64 / total as f64) * 100.0).clamp(0.0, 99.5);
-                    let elapsed = started.elapsed().as_secs_f64().max(0.001);
-                    let rate = (done_ms as f64 / 1000.0) / elapsed;
-                    let remain = if rate > 0.0 {
-                        Some((((total - done_ms).max(0) as f64) / 1000.0 / rate) as i64)
-                    } else {
-                        None
-                    };
-                    on_progress(pct, Some(rate), remain);
+                    let now = Instant::now();
+                    if now.duration_since(last_report) >= report_interval {
+                        last_report = now;
+                        let pct = ((done_ms as f64 / total as f64) * 100.0).clamp(0.0, 99.5);
+                        let elapsed = started.elapsed().as_secs_f64().max(0.001);
+                        let rate = (done_ms as f64 / 1000.0) / elapsed;
+                        let remain = if rate > 0.0 {
+                            Some((((total - done_ms).max(0) as f64) / 1000.0 / rate) as i64)
+                        } else {
+                            None
+                        };
+                        on_progress(pct, Some(rate), remain);
+                    }
                 }
             }
-        }
-        if line == "progress=end" {
+        } else if line == "progress=end" {
             break;
         }
     }

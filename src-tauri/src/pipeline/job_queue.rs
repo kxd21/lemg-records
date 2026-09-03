@@ -72,33 +72,37 @@ pub fn worker_loop(app: AppHandle, wake_rx: Receiver<()>, state: Arc<AppState>) 
                 }
             }
         }
+        // NAS and Dropbox are independent I/O paths (local network vs internet).
+        // Try both in the same cycle so one doesn't block the other.
         if !worked {
+            let mut did_nas = false;
+            let mut did_dropbox = false;
             for &ingest_id in &ingest_ids {
                 if state.control.is_paused() || ingest_is_paused(&state, ingest_id) {
                     continue;
                 }
-                match try_nas(&app, &state, ingest_id) {
-                    Ok(true) => {
-                        worked = true;
-                        break;
+                if !did_nas {
+                    match try_nas(&app, &state, ingest_id) {
+                        Ok(true) => {
+                            did_nas = true;
+                            worked = true;
+                        }
+                        Ok(false) => {}
+                        Err(e) => log::error!("ingest {ingest_id} nas error: {e}"),
                     }
-                    Ok(false) => {}
-                    Err(e) => log::error!("ingest {ingest_id} nas error: {e}"),
                 }
-            }
-        }
-        if !worked {
-            for &ingest_id in &ingest_ids {
-                if state.control.is_paused() || ingest_is_paused(&state, ingest_id) {
-                    continue;
-                }
-                match try_dropbox(&app, &state, ingest_id) {
-                    Ok(true) => {
-                        worked = true;
-                        break;
+                if !did_dropbox {
+                    match try_dropbox(&app, &state, ingest_id) {
+                        Ok(true) => {
+                            did_dropbox = true;
+                            worked = true;
+                        }
+                        Ok(false) => {}
+                        Err(e) => log::error!("ingest {ingest_id} dropbox error: {e}"),
                     }
-                    Ok(false) => {}
-                    Err(e) => log::error!("ingest {ingest_id} dropbox error: {e}"),
+                }
+                if did_nas && did_dropbox {
+                    break;
                 }
             }
         }

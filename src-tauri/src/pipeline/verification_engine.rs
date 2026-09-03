@@ -161,10 +161,12 @@ fn sample_decode(ffmpeg: &Path, path: &Path) -> Result<()> {
     let args = vec![
         "-v".into(),
         "error".into(),
+        "-threads".into(),
+        "0".into(),
         "-ss".into(),
         "1".into(),
         "-t".into(),
-        "2".into(),
+        "3".into(),
         "-i".into(),
         path.to_string_lossy().into_owned(),
         "-f".into(),
@@ -188,12 +190,17 @@ pub fn is_interlaced_order(order: &str) -> bool {
     o.contains("tt") || o.contains("bb") || o.contains("tb") || o.contains("bt") || o == "interlaced"
 }
 
+/// Buffer size for I/O-heavy operations (SHA-256, copy). 8 MB aligns well with
+/// SSD and NAS throughput and keeps syscall overhead low.
+const IO_BUF_SIZE: usize = 8 * 1024 * 1024;
+
 pub fn sha256_file(path: &Path) -> Result<String> {
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
+    let mut reader = std::io::BufReader::with_capacity(IO_BUF_SIZE, file);
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1024 * 1024];
+    let mut buf = vec![0u8; IO_BUF_SIZE];
     loop {
-        let n = file.read(&mut buf)?;
+        let n = reader.read(&mut buf)?;
         if n == 0 {
             break;
         }
@@ -204,18 +211,24 @@ pub fn sha256_file(path: &Path) -> Result<String> {
 
 pub fn sha256_file_with_progress(path: &Path, mut on_progress: impl FnMut(f64)) -> Result<String> {
     let total = std::fs::metadata(path)?.len().max(1);
-    let mut file = File::open(path)?;
+    let file = File::open(path)?;
+    let mut reader = std::io::BufReader::with_capacity(IO_BUF_SIZE, file);
     let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1024 * 1024];
+    let mut buf = vec![0u8; IO_BUF_SIZE];
     let mut done = 0u64;
+    let mut last_report = 0u64;
     loop {
-        let n = file.read(&mut buf)?;
+        let n = reader.read(&mut buf)?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
         done += n as u64;
-        on_progress((done as f64 / total as f64) * 100.0);
+        // Report at most every 16 MB to avoid callback overhead
+        if done - last_report >= 16 * 1024 * 1024 || done == total {
+            on_progress((done as f64 / total as f64) * 100.0);
+            last_report = done;
+        }
     }
     Ok(hex::encode(hasher.finalize()))
 }
@@ -262,7 +275,8 @@ pub fn copy_resumable(
         .create(true)
         .append(true)
         .open(&partial)?;
-    let mut buf = vec![0u8; 8 * 1024 * 1024];
+    let mut buf = vec![0u8; IO_BUF_SIZE];
+    let mut last_report_bytes = offset;
     loop {
         let n = reader.read(&mut buf)?;
         if n == 0 {
@@ -270,11 +284,16 @@ pub fn copy_resumable(
         }
         writer.write_all(&buf[..n])?;
         offset += n as u64;
-        let pct = (offset as f64 / total.max(1) as f64) * 100.0;
-        on_progress(offset, total, pct);
+        // Throttle progress callback to every ~16 MB
+        if offset - last_report_bytes >= 16 * 1024 * 1024 || offset >= total {
+            let pct = (offset as f64 / total.max(1) as f64) * 100.0;
+            on_progress(offset, total, pct);
+            last_report_bytes = offset;
+        }
     }
     writer.flush()?;
-    writer.sync_all()?;
+    // sync_data avoids flushing metadata (timestamps) — faster on NAS/SMB
+    writer.sync_data()?;
     drop(writer);
     if dest.exists() {
         if let Some(exp) = expected_sha {
