@@ -1,19 +1,16 @@
 #!/bin/bash
-# publish-update.sh — Build a signed release and generate the update manifest JSON.
+# publish-update.sh — Build a signed release and publish to GitHub Releases.
 #
 # USAGE:
-#   1. Bump the version in tauri.conf.json and package.json
-#   2. Run: ./scripts/publish-update.sh
-#   3. Upload the 3 files from dist/update/ to your hosting:
-#      - LEMG Records.app.tar.gz     (the update bundle)
-#      - LEMG Records.app.tar.gz.sig (the signature)
-#      - update.json                  (the manifest — serve this at your endpoint)
+#   1. Bump the version in tauri.conf.json AND package.json
+#   2. Commit your changes
+#   3. Run: ./scripts/publish-update.sh
 #
-# HOSTING OPTIONS:
-#   - GitHub Releases: upload .tar.gz + .sig as release assets, use latest.json in repo
-#   - Vercel/Netlify: static site with update.json
-#   - S3/R2 bucket: upload all 3 files
-#   - Any static file server
+# This will:
+#   - Build the app with update signing
+#   - Create a GitHub Release with the version tag
+#   - Upload the .app.tar.gz, .sig, .dmg, and latest.json
+#   - All running copies of LEMG Records will auto-detect the update
 
 set -euo pipefail
 
@@ -22,7 +19,11 @@ cd "$ROOT"
 
 # Read version from tauri.conf.json
 VERSION=$(grep '"version"' src-tauri/tauri.conf.json | head -1 | sed 's/.*: *"\(.*\)".*/\1/')
-echo "Building LEMG Records v${VERSION}..."
+TAG="v${VERSION}"
+
+echo "═══════════════════════════════════════════"
+echo "  LEMG Records — Publish Update v${VERSION}"
+echo "═══════════════════════════════════════════"
 
 # Ensure signing key exists
 if [ ! -f ~/.tauri/lemg-records.key ]; then
@@ -31,26 +32,36 @@ if [ ! -f ~/.tauri/lemg-records.key ]; then
   exit 1
 fi
 
+# Ensure gh is logged in
+if ! gh auth status &>/dev/null; then
+  echo "ERROR: Not logged into GitHub CLI. Run: gh auth login"
+  exit 1
+fi
+
 # Build with signing
+echo ""
+echo "▸ Building..."
 export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/lemg-records.key)"
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 npx tauri build
 
-# Collect artifacts
-BUNDLE_DIR="src-tauri/target/release/bundle/macos"
-DIST_DIR="dist/update"
-mkdir -p "$DIST_DIR"
+BUNDLE_DIR="src-tauri/target/release/bundle"
+TAR_GZ="$BUNDLE_DIR/macos/LEMG Records.app.tar.gz"
+SIG_FILE="$BUNDLE_DIR/macos/LEMG Records.app.tar.gz.sig"
+DMG="$BUNDLE_DIR/dmg/LEMG Records_${VERSION}_aarch64.dmg"
 
-cp "$BUNDLE_DIR/LEMG Records.app.tar.gz" "$DIST_DIR/"
-cp "$BUNDLE_DIR/LEMG Records.app.tar.gz.sig" "$DIST_DIR/"
+if [ ! -f "$TAR_GZ" ] || [ ! -f "$SIG_FILE" ]; then
+  echo "ERROR: Update artifacts not found. Build may have failed."
+  exit 1
+fi
 
 # Read signature
-SIG=$(cat "$BUNDLE_DIR/LEMG Records.app.tar.gz.sig")
-
-# Generate update manifest
+SIG=$(cat "$SIG_FILE")
 PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 
-cat > "$DIST_DIR/update.json" <<EOF
+# Generate latest.json (what the app checks)
+LATEST_JSON=$(mktemp)
+cat > "$LATEST_JSON" <<EOF
 {
   "version": "${VERSION}",
   "notes": "LEMG Records v${VERSION}",
@@ -58,26 +69,43 @@ cat > "$DIST_DIR/update.json" <<EOF
   "platforms": {
     "darwin-aarch64": {
       "signature": "${SIG}",
-      "url": "https://CHANGE-THIS-TO-YOUR-HOST/LEMG Records.app.tar.gz"
+      "url": "https://github.com/kxd21/lemg-records/releases/download/${TAG}/LEMG.Records.app.tar.gz"
     },
     "darwin-x86_64": {
       "signature": "${SIG}",
-      "url": "https://CHANGE-THIS-TO-YOUR-HOST/LEMG Records.app.tar.gz"
+      "url": "https://github.com/kxd21/lemg-records/releases/download/${TAG}/LEMG.Records.app.tar.gz"
     }
   }
 }
 EOF
 
+# Tag and push
 echo ""
-echo "=== Update artifacts ready ==="
-echo "  ${DIST_DIR}/LEMG Records.app.tar.gz"
-echo "  ${DIST_DIR}/LEMG Records.app.tar.gz.sig"
-echo "  ${DIST_DIR}/update.json"
+echo "▸ Tagging ${TAG}..."
+git tag -f "$TAG"
+git push origin main --tags --force
+
+# Create GitHub Release and upload assets
 echo ""
-echo "Next steps:"
-echo "  1. Edit dist/update/update.json — replace CHANGE-THIS-TO-YOUR-HOST with your actual URL"
-echo "  2. Upload all 3 files to your hosting"
-echo "  3. Make sure your endpoint returns update.json when the app checks"
+echo "▸ Creating GitHub Release ${TAG}..."
+gh release create "$TAG" \
+  --title "LEMG Records ${TAG}" \
+  --notes "LEMG Records v${VERSION}" \
+  --latest \
+  "$TAR_GZ" \
+  "$SIG_FILE" \
+  "$DMG" \
+  "${LATEST_JSON}#latest.json"
+
+rm -f "$LATEST_JSON"
+
 echo ""
-echo "Endpoint configured in tauri.conf.json:"
-grep '"endpoints"' -A1 src-tauri/tauri.conf.json | tail -1 | xargs echo "  "
+echo "═══════════════════════════════════════════"
+echo "  ✓ Published LEMG Records ${TAG}"
+echo ""
+echo "  GitHub Release:"
+echo "    https://github.com/kxd21/lemg-records/releases/tag/${TAG}"
+echo ""
+echo "  All running copies will auto-detect this"
+echo "  update within a few seconds of opening."
+echo "═══════════════════════════════════════════"
