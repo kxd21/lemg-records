@@ -109,7 +109,7 @@ LATEST_JSON="$ROOT/latest.json"
 cat > "$LATEST_JSON" <<EOF
 {
   "version": "${VERSION}",
-  "notes": "LEMG Records v${VERSION} — Dropbox connect fix (app secret, scopes, OAuth listener).",
+  "notes": "LEMG Records v${VERSION} — Dropbox connect fix; clean updater package (no AppleDouble files).",
   "pub_date": "${PUB_DATE}",
   "platforms": {
     "darwin-aarch64": {
@@ -148,7 +148,7 @@ if gh release view "$TAG" &>/dev/null; then
 else
   gh release create "$TAG" \
     --title "LEMG Records ${TAG}" \
-    --notes "Dropbox connect fixed: app secret support, correct scopes, more reliable OAuth callback. Clear Recents and Home stability from 0.1.3." \
+    --notes "Dropbox connect fixed. Updater package cleaned (fixes unpack error with ._ AppleDouble files)." \
     --latest \
     "$UPLOAD_TAR" \
     "$UPLOAD_SIG" \

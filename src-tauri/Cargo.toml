@@ -1,6 +1,6 @@
 [package]
 name = "lemg-records"
-version = "0.1.4"
+version = "0.1.5"
 description = "LEMG Records — post-show media ingest"
 authors = ["LEMG"]
 edition = "2021"
