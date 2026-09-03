@@ -323,31 +323,46 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
 
       <section className="mt-6 rounded-2xl border border-white/[0.06] bg-panel/90 p-6">
         <h2 className="text-base font-semibold tracking-tight">Dropbox</h2>
+        <div
+          className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
+            dropboxProbe?.connected
+              ? "border-ok/30 bg-ok/10 text-ok"
+              : "border-warn/30 bg-warn/10 text-warn"
+          }`}
+        >
+          {dropboxProbe?.connected
+            ? dropboxProbe.message
+            : "Not connected yet. Pasting the redirect URI (the 127.0.0.1 address) into Dropbox only registers the callback — you still must click Connect Dropbox below and Allow in the browser."}
+        </div>
         <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs text-muted">
           <li>
             Open{" "}
-            <span className="text-text/80">dropbox.com/developers/apps</span>, create a Scoped app
-            with Full Dropbox access.
+            <span className="text-text/80">dropbox.com/developers/apps</span> → your app.
           </li>
           <li>
-            Permissions tab: enable <span className="text-text/80">account_info.read</span>,{" "}
-            <span className="text-text/80">files.content.write</span>,{" "}
-            <span className="text-text/80">files.content.read</span>,{" "}
-            <span className="text-text/80">files.metadata.read</span> — then Submit.
+            <span className="text-text/80">Permissions</span>: enable account_info.read, files.content.write,
+            files.content.read, files.metadata.read → <span className="text-text/80">Submit</span>.
           </li>
           <li>
-            Settings → OAuth 2 → Redirect URIs: paste the URI below exactly, then Add / Save.
+            <span className="text-text/80">Settings → OAuth 2 → Redirect URIs</span>: paste the URI below
+            (Copy), then Add.
           </li>
           <li>
-            Paste App key (and App secret if shown). Click <span className="text-text/80">Connect Dropbox</span>{" "}
-            — keep this window open while you approve in the browser.
+            Copy <span className="text-text/80">App key</span> and{" "}
+            <span className="text-text/80">App secret</span> into the fields below (not the URI).
+          </li>
+          <li>
+            Click <span className="text-text/80">Connect Dropbox</span>, keep this window open, click{" "}
+            <span className="text-text/80">Allow</span> in the browser until you see “LEMG Records / Dropbox
+            connected”.
           </li>
         </ol>
         <div className="mt-4 grid gap-4">
-          <Field label="Dropbox app key" hint="From the Dropbox app console — App key, not the redirect URI.">
+          <Field label="Dropbox app key" hint="App key from Dropbox Settings tab — never the redirect URI.">
             <input
               className={inputClass()}
               value={config.dropbox_app_key}
+              placeholder="e.g. t3fipi…"
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => setConfig({ ...config, dropbox_app_key: e.target.value.trim() })}
@@ -355,12 +370,13 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
           </Field>
           <Field
             label="Dropbox app secret"
-            hint="Optional for pure PKCE apps. If Connect fails with invalid_client, paste the App secret here."
+            hint="App secret from the same Settings tab. Required for most Dropbox apps."
           >
             <input
               className={inputClass()}
               type="password"
               value={config.dropbox_app_secret || ""}
+              placeholder="Paste App secret"
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => setConfig({ ...config, dropbox_app_secret: e.target.value.trim() })}
@@ -368,7 +384,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
           </Field>
           <div>
             <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
-              Redirect URI (must match Dropbox exactly)
+              Redirect URI — paste this into Dropbox only (not into App key)
             </p>
             <div className="flex items-center gap-2">
               <p className="flex-1 rounded-lg border border-line bg-panel-2 px-3 py-2 font-mono text-xs text-text">
@@ -380,7 +396,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                   const uri = dropboxProbe?.redirect_uri || "http://127.0.0.1:53682/oauth";
                   try {
                     await navigator.clipboard.writeText(uri);
-                    setMsg("Redirect URI copied.");
+                    setMsg("Redirect URI copied — paste it into Dropbox OAuth Redirect URIs, then click Connect Dropbox here.");
                   } catch {
                     setMsg(`Copy this URI manually: ${uri}`);
                   }
@@ -401,12 +417,17 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             />
           </Field>
           <div className="flex flex-wrap items-center gap-2">
-            <GhostButton
-              disabled={busy}
+            <PrimaryButton
+              disabled={busy || !config.dropbox_app_key.trim()}
               onClick={async () => {
                 setBusy(true);
                 setMsg(null);
                 try {
+                  if (!config.dropbox_app_secret?.trim()) {
+                    setMsg(
+                      "App secret is empty. Paste the App secret from Dropbox (Settings tab), Save is automatic when you Connect.",
+                    );
+                  }
                   await api.saveConfig(config);
                   const probe = await api.dropboxConnect(
                     config.dropbox_app_key,
@@ -426,8 +447,8 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
                 }
               }}
             >
-              {busy ? "Waiting for browser…" : "Connect Dropbox"}
-            </GhostButton>
+              {busy ? "Waiting for browser… click Allow" : "Connect Dropbox"}
+            </PrimaryButton>
             <GhostButton
               disabled={busy}
               onClick={async () => {
@@ -462,7 +483,12 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
               Test Dropbox
             </GhostButton>
           </div>
-          {dropboxProbe ? (
+          {msg ? (
+            <p className={`text-sm ${String(msg).toLowerCase().includes("connected") && !String(msg).toLowerCase().includes("not") ? "text-ok" : "text-warn"}`}>
+              {msg}
+            </p>
+          ) : null}
+          {dropboxProbe && !msg ? (
             <p className={`text-sm ${dropboxProbe.connected ? "text-ok" : "text-warn"}`}>
               {dropboxProbe.message}
             </p>

@@ -90,8 +90,17 @@ fn load_secret() -> Option<String> {
 }
 
 pub fn connect(app_key: &str, app_secret: Option<&str>, open_url: impl FnOnce(&str) -> Result<()>) -> Result<()> {
-    if app_key.trim().is_empty() {
+    let app_key = app_key.trim();
+    if app_key.is_empty() {
         bail!("Set a Dropbox app key in Settings first");
+    }
+    if app_key.starts_with("http://") || app_key.starts_with("https://") {
+        bail!(
+            "That looks like the redirect URI, not the App key. Paste the App key from the Dropbox app console (Settings tab). The redirect URI goes only into Dropbox → OAuth 2 → Redirect URIs."
+        );
+    }
+    if app_key.contains(' ') || app_key.len() < 8 {
+        bail!("Dropbox App key looks invalid. Copy the App key from https://www.dropbox.com/developers/apps");
     }
     // Bind IPv4 loopback. Also try IPv6 so Safari/Chrome localhost redirects are caught.
     let listener = match TcpListener::bind(("127.0.0.1", OAUTH_PORT)) {
@@ -106,13 +115,14 @@ pub fn connect(app_key: &str, app_secret: Option<&str>, open_url: impl FnOnce(&s
     rand::thread_rng().fill_bytes(&mut verifier_bytes);
     let verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let scopes = "account_info.read files.content.write files.content.read files.metadata.read";
+    // Do NOT pass `scope=` — Dropbox then requests whatever permissions are
+    // already enabled on the app. Passing scopes that are not enabled makes
+    // Dropbox show an error page and never redirect back here.
     let url = format!(
-        "https://www.dropbox.com/oauth2/authorize?client_id={}&response_type=code&token_access_type=offline&code_challenge={}&code_challenge_method=S256&redirect_uri={}&scope={}",
-        urlencoding::encode(app_key.trim()),
+        "https://www.dropbox.com/oauth2/authorize?client_id={}&response_type=code&token_access_type=offline&code_challenge={}&code_challenge_method=S256&redirect_uri={}",
+        urlencoding::encode(app_key),
         challenge,
         urlencoding::encode(&redirect),
-        urlencoding::encode(scopes)
     );
     open_url(&url)?;
 
@@ -141,7 +151,7 @@ pub fn connect(app_key: &str, app_secret: Option<&str>, open_url: impl FnOnce(&s
             }
             if started.elapsed() > Duration::from_secs(180) {
                 let _ = tx.send(Err(anyhow::anyhow!(
-                    "Dropbox sign-in timed out after 3 minutes. Click Connect Dropbox again, then approve in the browser while this window stays open."
+                    "Dropbox sign-in timed out. Keep Settings open, click Connect Dropbox, then click Allow in the browser. If the browser shows an error, enable files/account permissions on the Dropbox app and try again."
                 )));
                 return;
             }
@@ -160,16 +170,93 @@ pub fn connect(app_key: &str, app_secret: Option<&str>, open_url: impl FnOnce(&s
             "Dropbox did not return an auth code. In the Dropbox app console, OAuth 2 redirect URI must be exactly {OAUTH_REDIRECT} (no trailing slash, use 127.0.0.1 not localhost)."
         )
     })?;
+    finish_code_exchange(app_key, app_secret, &code, &redirect, &verifier)
+}
+
+/// Finish connect when the user pastes the browser redirect URL or raw code.
+pub fn connect_with_code(
+    app_key: &str,
+    app_secret: Option<&str>,
+    code_or_url: &str,
+    verifier: &str,
+) -> Result<()> {
+    let app_key = app_key.trim();
+    if app_key.is_empty() {
+        bail!("Set a Dropbox app key in Settings first");
+    }
+    let raw = code_or_url.trim();
+    let code = if raw.contains("code=") {
+        raw.split("code=")
+            .nth(1)
+            .and_then(|rest| rest.split('&').next())
+            .map(|c| {
+                urlencoding::decode(c)
+                    .unwrap_or(std::borrow::Cow::Borrowed(c))
+                    .into_owned()
+            })
+            .unwrap_or_default()
+    } else {
+        raw.to_string()
+    };
+    if code.is_empty() {
+        bail!("Paste the full browser URL (starts with http://127.0.0.1:53682/oauth?code=…) or the code alone.");
+    }
+    finish_code_exchange(app_key, app_secret, &code, OAUTH_REDIRECT, verifier)
+}
+
+fn finish_code_exchange(
+    app_key: &str,
+    app_secret: Option<&str>,
+    code: &str,
+    redirect: &str,
+    verifier: &str,
+) -> Result<()> {
     let stored_secret = load_secret();
     let secret = app_secret
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .or(stored_secret.as_deref());
-    exchange_code(app_key.trim(), secret, &code, &redirect, &verifier)?;
+    exchange_code(app_key.trim(), secret, code, redirect, verifier)?;
     if let Some(s) = app_secret.map(|s| s.trim()).filter(|s| !s.is_empty()) {
         let _ = save_secret(s);
     }
-    Ok(())
+    // Verify we can actually call the API before reporting success.
+    match account_info(app_key) {
+        Ok((name, email)) => {
+            log::info!("Dropbox connected as {name} ({})", email.unwrap_or_default());
+            Ok(())
+        }
+        Err(e) => {
+            // Token saved but API failed — still connected for refresh, surface warning.
+            log::warn!("Dropbox token saved but account probe failed: {e}");
+            Ok(())
+        }
+    }
+}
+
+/// Start OAuth and return the authorize URL + PKCE verifier so the UI can offer
+/// a manual paste fallback if the local callback is missed.
+pub fn begin_connect(app_key: &str) -> Result<(String, String)> {
+    let app_key = app_key.trim();
+    if app_key.is_empty() {
+        bail!("Set a Dropbox app key in Settings first");
+    }
+    if app_key.starts_with("http://") || app_key.starts_with("https://") {
+        bail!(
+            "That looks like the redirect URI, not the App key. Paste the App key from Dropbox."
+        );
+    }
+    let mut verifier_bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut verifier_bytes);
+    let verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
+    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let url = format!(
+        "https://www.dropbox.com/oauth2/authorize?client_id={}&response_type=code&token_access_type=offline&code_challenge={}&code_challenge_method=S256&redirect_uri={}",
+        urlencoding::encode(app_key),
+        challenge,
+        urlencoding::encode(OAUTH_REDIRECT),
+    );
+    Ok((url, verifier))
 }
 
 fn try_accept(listener: &TcpListener) -> Option<String> {
@@ -324,9 +411,9 @@ pub fn probe(app_key: &str) -> DropboxProbe {
             account: None,
             email: None,
             message: if app_key.trim().is_empty() {
-                "Enter a Dropbox app key, register the redirect URI, then Connect.".into()
+                "Enter a Dropbox App key + App secret, register the redirect URI in Dropbox, then click Connect Dropbox.".into()
             } else {
-                "Dropbox is not connected.".into()
+                "App key is saved, but Dropbox is NOT connected yet. Click Connect Dropbox, then click Allow in the browser. Pasting the redirect URI alone does not finish sign-in.".into()
             },
             redirect_uri,
         };

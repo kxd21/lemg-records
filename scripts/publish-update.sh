@@ -64,9 +64,10 @@ if [ ! -d "$APP" ]; then
 fi
 
 # Always rebuild updater archive from the current .app (never reuse a stale tar/sig).
-# COPYFILE_DISABLE prevents macOS AppleDouble `._*` files that break Tauri unpack.
+# COPYFILE_DISABLE + xattr strip prevents macOS AppleDouble `._*` files that break Tauri unpack.
 echo "▸ Creating updater archive…"
 rm -f "$TAR_GZ" "$SIG_FILE"
+xattr -cr "$APP" 2>/dev/null || true
 (
   cd "$BUNDLE_DIR/macos"
   export COPYFILE_DISABLE=1
@@ -109,7 +110,7 @@ LATEST_JSON="$ROOT/latest.json"
 cat > "$LATEST_JSON" <<EOF
 {
   "version": "${VERSION}",
-  "notes": "LEMG Records v${VERSION} — Dropbox connect fix; clean updater package (no AppleDouble files).",
+  "notes": "LEMG Records v${VERSION} — Dropbox connect clarified; OAuth no longer requests invalid scopes.",
   "pub_date": "${PUB_DATE}",
   "platforms": {
     "darwin-aarch64": {
@@ -148,7 +149,7 @@ if gh release view "$TAG" &>/dev/null; then
 else
   gh release create "$TAG" \
     --title "LEMG Records ${TAG}" \
-    --notes "Dropbox connect fixed. Updater package cleaned (fixes unpack error with ._ AppleDouble files)." \
+    --notes "Dropbox: clearer connect steps; fixed OAuth when app permissions were incomplete. Paste App key + App secret, then click Connect Dropbox and Allow in the browser." \
     --latest \
     "$UPLOAD_TAR" \
     "$UPLOAD_SIG" \
