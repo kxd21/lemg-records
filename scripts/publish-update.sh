@@ -64,9 +64,24 @@ if [ ! -d "$APP" ]; then
 fi
 
 # Always rebuild updater archive from the current .app (never reuse a stale tar/sig).
+# COPYFILE_DISABLE prevents macOS AppleDouble `._*` files that break Tauri unpack.
 echo "▸ Creating updater archive…"
 rm -f "$TAR_GZ" "$SIG_FILE"
-(cd "$BUNDLE_DIR/macos" && tar -czf "LEMG Records.app.tar.gz" "LEMG Records.app")
+(
+  cd "$BUNDLE_DIR/macos"
+  export COPYFILE_DISABLE=1
+  if tar --help 2>&1 | grep -q no-mac-metadata; then
+    tar --no-mac-metadata --no-xattrs -czf "LEMG Records.app.tar.gz" "LEMG Records.app"
+  else
+    tar -czf "LEMG Records.app.tar.gz" "LEMG Records.app"
+  fi
+)
+# Fail fast if AppleDouble junk snuck in
+if tar -tzf "$TAR_GZ" | grep -qE '(^|/)\._'; then
+  echo "ERROR: updater archive contains AppleDouble files (._*). Aborting."
+  tar -tzf "$TAR_GZ" | grep -E '(^|/)\._' | head -20
+  exit 1
+fi
 
 echo "▸ Signing updater archive…"
 npx tauri signer sign "$TAR_GZ" -p ""
