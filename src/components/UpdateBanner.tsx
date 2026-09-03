@@ -12,7 +12,7 @@ type UpdateState =
   | { kind: "error"; message: string }
   | { kind: "current" };
 
-export function UpdateBanner() {
+export function UpdateBanner({ compact = false }: { compact?: boolean }) {
   const [state, setState] = useState<UpdateState>({ kind: "idle" });
 
   async function checkForUpdate() {
@@ -29,7 +29,16 @@ export function UpdateBanner() {
         notes: update.body || "",
       });
     } catch (e) {
-      setState({ kind: "error", message: String(e) });
+      const msg = String(e);
+      // 404 / no release yet — make that obvious instead of silent
+      if (msg.includes("404") || msg.toLowerCase().includes("not found")) {
+        setState({
+          kind: "error",
+          message: "No update feed published yet. Run publish-update.sh to release one.",
+        });
+      } else {
+        setState({ kind: "error", message: msg });
+      }
     }
   }
 
@@ -60,13 +69,12 @@ export function UpdateBanner() {
     }
   }
 
-  // Auto-check on mount
   useEffect(() => {
-    const timer = setTimeout(() => checkForUpdate(), 2000);
+    const timer = setTimeout(() => checkForUpdate(), 1500);
     return () => clearTimeout(timer);
   }, []);
 
-  if (state.kind === "idle" || state.kind === "current") return null;
+  if (state.kind === "idle") return null;
 
   if (state.kind === "checking") {
     return (
@@ -76,25 +84,39 @@ export function UpdateBanner() {
     );
   }
 
-  if (state.kind === "error") {
+  if (state.kind === "current") {
+    if (compact) return null;
     return (
       <div className="flex items-center justify-between rounded-lg border border-line bg-panel px-4 py-2.5 text-sm">
+        <span className="text-muted">You're on the latest version.</span>
+        <GhostButton size="sm" onClick={checkForUpdate}>
+          Check again
+        </GhostButton>
+      </div>
+    );
+  }
+
+  if (state.kind === "error") {
+    return (
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-panel px-4 py-2.5 text-sm">
         <span className="text-muted">{state.message}</span>
-        <GhostButton onClick={checkForUpdate}>Retry</GhostButton>
+        <GhostButton size="sm" onClick={checkForUpdate}>
+          Retry
+        </GhostButton>
       </div>
     );
   }
 
   if (state.kind === "available") {
     return (
-      <div className="flex items-center justify-between rounded-lg border border-gold/40 bg-gold/10 px-4 py-2.5 text-sm">
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-gold/40 bg-gold/10 px-4 py-2.5 text-sm">
         <div>
           <span className="font-medium text-gold">Update available: v{state.version}</span>
-          {state.notes ? (
-            <p className="mt-0.5 text-xs text-muted">{state.notes}</p>
-          ) : null}
+          {state.notes ? <p className="mt-0.5 text-xs text-muted">{state.notes}</p> : null}
         </div>
-        <PrimaryButton onClick={downloadAndInstall}>Install update</PrimaryButton>
+        <PrimaryButton size="sm" onClick={downloadAndInstall}>
+          Install update
+        </PrimaryButton>
       </div>
     );
   }
@@ -106,11 +128,8 @@ export function UpdateBanner() {
           <span className="font-medium text-gold">Downloading update…</span>
           <span className="text-muted">{state.percent}%</span>
         </div>
-        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-          <div
-            className="h-full bg-gold transition-all"
-            style={{ width: `${state.percent}%` }}
-          />
+        <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/10">
+          <div className="h-full bg-gold transition-all" style={{ width: `${state.percent}%` }} />
         </div>
       </div>
     );
@@ -118,9 +137,11 @@ export function UpdateBanner() {
 
   if (state.kind === "ready") {
     return (
-      <div className="flex items-center justify-between rounded-lg border border-ok/40 bg-ok/10 px-4 py-2.5 text-sm">
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-ok/40 bg-ok/10 px-4 py-2.5 text-sm">
         <span className="font-medium text-ok">v{state.version} installed. Restart to apply.</span>
-        <PrimaryButton onClick={() => relaunch()}>Restart now</PrimaryButton>
+        <PrimaryButton size="sm" onClick={() => relaunch()}>
+          Restart now
+        </PrimaryButton>
       </div>
     );
   }
