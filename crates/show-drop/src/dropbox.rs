@@ -465,7 +465,12 @@ impl Client {
     /// download only. Uses the one already there if there is one.
     pub fn client_link(&self, folder: &str) -> Result<Link> {
         let arg = json!({"path": folder, "settings": {"audience": "public", "access": "viewer", "allow_download": true}});
-        match self.rpc("sharing/create_shared_link_with_settings", &arg) {
+        let mut made = self.rpc("sharing/create_shared_link_with_settings", &arg);
+        if made.as_ref().is_err_and(|e| e.has("settings_error")) {
+            // Some plans don't let an app choose these. Viewing only is the default.
+            made = self.rpc("sharing/create_shared_link_with_settings", &json!({"path": folder}));
+        }
+        match made {
             Ok(v) => Ok(link(&v, false)),
             Err(e) if e.has("shared_link_already_exists") => {
                 let v = self.rpc("sharing/list_shared_links", &json!({"path": folder, "direct_only": true}))?;

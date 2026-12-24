@@ -309,8 +309,9 @@ fn answer(name: &str, head: &BTreeMap<String, String>, body: &[u8], w: &mut Worl
             if w.team_only_links && arg["settings"]["audience"] == "public" {
                 return no("settings_error/not_authorized");
             }
+            let audience = arg["settings"]["audience"].as_str().unwrap_or(if w.team_only_links { "team" } else { "public" });
             let l = json!({"url": format!("https://www.dropbox.com/scl/fo/test{}", w.links.len()), "link_permissions": {
-                "effective_audience": {".tag": arg["settings"]["audience"]}, "link_access_level": {".tag": arg["settings"]["access"]}}});
+                "effective_audience": {".tag": audience}, "link_access_level": {".tag": "viewer"}}});
             w.links.insert(low, l.clone());
             (200, l)
         }

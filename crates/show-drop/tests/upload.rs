@@ -339,8 +339,9 @@ fn links_that_cannot_be_made_explain_why() {
     let m = Mock::start();
     m.w().mkdir(HOME);
     m.w().team_only_links = true;
-    let e = m.client().client_link(HOME).unwrap_err().to_string();
-    assert!(e.contains("only open for people on the team"), "{e}");
+    let l = m.client().client_link(HOME).unwrap();
+    assert!(!l.anyone_can_open, "the screen warns that a client can't use it");
+    m.w().links.clear();
     m.w().team_only_links = false;
     m.w().missing_scope = Some("sharing.write".into());
     let c = m.client();

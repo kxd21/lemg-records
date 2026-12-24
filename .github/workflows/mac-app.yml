@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     # Apple silicon. The app it makes runs on Intel Macs too.
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 60
     env:
       # Names LEMG's app to Dropbox. Not a secret; see docs/dropbox-setup.md.
