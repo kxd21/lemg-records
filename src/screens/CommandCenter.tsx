@@ -2,13 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { bytes } from "../lib/format";
 import {
   api,
-  type DropboxProbe,
   type HomeState,
   type IngestDetail,
   type MountedShare,
   type NasProbe,
   type NetworkServer,
 } from "../lib/api";
+import { desk, type Me } from "../show/desk";
 import { EmptyState, GhostButton, SectionHeader, StatusPill } from "../components/ui";
 import { UpdateBanner } from "../components/UpdateBanner";
 
@@ -25,7 +25,7 @@ export function CommandCenterScreen({
   const [shares, setShares] = useState<MountedShare[]>([]);
   const [servers, setServers] = useState<NetworkServer[]>([]);
   const [nasProbe, setNasProbe] = useState<NasProbe | null>(null);
-  const [dropboxProbe, setDropboxProbe] = useState<DropboxProbe | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
   const [ingests, setIngests] = useState<IngestDetail[]>([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -34,11 +34,11 @@ export function CommandCenterScreen({
     const [mounts, smb, dbx] = await Promise.all([
       api.listMountedShares(),
       api.listSmbServers(),
-      api.testDropbox(),
+      desk.me(),
     ]);
     setShares(mounts);
     setServers(smb);
-    setDropboxProbe(dbx);
+    setMe(dbx);
   }, []);
 
   useEffect(() => {
@@ -57,7 +57,7 @@ export function CommandCenterScreen({
   useEffect(() => {
     if (tab !== "destinations") return;
     api.testNas().then(setNasProbe).catch(() => undefined);
-    api.testDropbox().then(setDropboxProbe).catch(() => undefined);
+    desk.me().then(setMe).catch(() => undefined);
   }, [tab]);
 
   // Load detailed ingest data for the files tab
@@ -386,20 +386,20 @@ export function CommandCenterScreen({
                 <div className="flex items-center gap-2">
                   <div>
                     <p className="font-medium">
-                      {dropboxProbe?.connected
-                        ? dropboxProbe.account || "Connected"
+                      {me?.connected
+                        ? me.name || "Connected"
                         : "Not connected"}
                     </p>
                     <p className="text-xs text-muted">
-                      {dropboxProbe?.email || (dropboxProbe?.connected ? "Auto-reconnects via Keychain" : "Connect in Settings")}
+                      {me?.connected ? me.email : "Connect from the first screen"}
                     </p>
                   </div>
                 </div>
-                <Dot ok={!!dropboxProbe?.connected} />
+                <Dot ok={!!me?.connected} />
               </div>
 
-              {dropboxProbe && !dropboxProbe.connected ? (
-                <p className="mt-3 text-sm text-warn">{dropboxProbe.message}</p>
+              {me?.problem ? (
+                <p className="mt-3 text-sm text-warn">{me.problem}</p>
               ) : null}
 
               <div className="mt-3 flex gap-2">
@@ -408,7 +408,7 @@ export function CommandCenterScreen({
                   onClick={async () => {
                     setBusy(true);
                     try {
-                      setDropboxProbe(await api.testDropbox());
+                      setMe(await desk.me());
                     } finally {
                       setBusy(false);
                     }
@@ -416,25 +416,6 @@ export function CommandCenterScreen({
                 >
                   Test
                 </GhostButton>
-                {!dropboxProbe?.connected ? (
-                  <GhostButton
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const probe = await api.dropboxConnect();
-                        setDropboxProbe(probe);
-                        setMsg(probe.connected ? "Dropbox connected." : probe.message);
-                      } catch (e) {
-                        setMsg(String(e));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    Connect
-                  </GhostButton>
-                ) : null}
               </div>
             </div>
           </Section>

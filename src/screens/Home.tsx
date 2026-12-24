@@ -13,6 +13,7 @@ export function HomeScreen({
   onOpenShow,
   onSettings,
   onCommandCenter,
+  onLeave,
   onClearRecents,
   error,
 }: {
@@ -22,6 +23,7 @@ export function HomeScreen({
   onOpenShow: (id: number) => void;
   onSettings: () => void;
   onCommandCenter: () => void;
+  onLeave: () => void;
   onClearRecents?: () => void | Promise<unknown>;
   error?: string | null;
 }) {
@@ -61,6 +63,7 @@ export function HomeScreen({
           </div>
         </div>
         <nav className="flex shrink-0 gap-2" aria-label="App navigation">
+          <GhostButton size="sm" onClick={onLeave}>← Drop a show</GhostButton>
           <GhostButton size="sm" onClick={onCommandCenter}>Operations</GhostButton>
           <GhostButton size="sm" onClick={onSettings}>Settings</GhostButton>
         </nav>

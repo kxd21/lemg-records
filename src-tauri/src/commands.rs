@@ -12,7 +12,6 @@ use std::path::Path;
 use std::sync::Arc;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
-use tauri_plugin_opener::OpenerExt;
 
 fn state(app: &AppHandle) -> Arc<AppState> {
     Arc::clone(&app.state::<Arc<AppState>>())
@@ -77,8 +76,8 @@ pub fn get_config(app: AppHandle) -> AppConfig {
 #[tauri::command]
 pub fn save_config(app: AppHandle, config: AppConfig) -> Result<(), String> {
     let state = state(&app);
-    dropbox_delivery::store_app_secret(&config.dropbox_app_secret);
     config.save(&state.paths.config_path).map_err(|e| e.to_string())?;
+    app.state::<Arc<show_drop::desk::Desk>>().set_app_key(&config.dropbox_key());
     *state.config.write() = config;
     state.wake();
     Ok(())
@@ -140,8 +139,6 @@ pub fn get_home_state(app: AppHandle) -> Result<HomeState, String> {
     )
     .unwrap_or_default();
     let shows = db::structure::list_shows(&db).unwrap_or_default();
-    // "Connected" should mean "we can silently refresh/authorize using the saved refresh token".
-    let dropbox_probe = dropbox_delivery::probe(&config.dropbox_app_key);
     Ok(HomeState {
         volumes,
         recent_ingests: recent,
@@ -162,7 +159,7 @@ pub fn get_home_state(app: AppHandle) -> Result<HomeState, String> {
             h264_encode_ok: engine.h264_encode_ok,
             message: engine.message,
         }),
-        dropbox_connected: dropbox_probe.connected,
+        dropbox_connected: dropbox_delivery::is_connected(),
         nas_configured: !config.nas_root.trim().is_empty(),
         nas_available: {
             let avail = drive_monitor::nas_available(&config.nas_root);
@@ -589,73 +586,6 @@ fn encode_preview_frames(
 }
 
 #[tauri::command]
-pub fn dropbox_status(app: AppHandle) -> dropbox_delivery::DropboxProbe {
-    let key = state(&app).config.read().dropbox_app_key.clone();
-    dropbox_delivery::probe(&key)
-}
-
-#[tauri::command]
-pub fn dropbox_connect(
-    app: AppHandle,
-    app_key: Option<String>,
-    app_secret: Option<String>,
-) -> Result<dropbox_delivery::DropboxProbe, String> {
-    let state = state(&app);
-    if let Some(key) = app_key.as_ref().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
-        let mut cfg = state.config.read().clone();
-        cfg.dropbox_app_key = key;
-        if let Some(secret) = app_secret.as_ref() {
-            cfg.dropbox_app_secret = secret.trim().to_string();
-        }
-        cfg.save(&state.paths.config_path).map_err(|e| e.to_string())?;
-        *state.config.write() = cfg;
-    } else if let Some(secret) = app_secret.as_ref().map(|s| s.trim().to_string()) {
-        let mut cfg = state.config.read().clone();
-        cfg.dropbox_app_secret = secret;
-        cfg.save(&state.paths.config_path).map_err(|e| e.to_string())?;
-        *state.config.write() = cfg;
-    }
-    let key = state.config.read().dropbox_app_key.clone();
-    let secret = {
-        let s = app_secret
-            .as_ref()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| state.config.read().dropbox_app_secret.clone());
-        if s.is_empty() {
-            None
-        } else {
-            Some(s)
-        }
-    };
-    let handle = app.clone();
-    dropbox_delivery::connect(&key, secret.as_deref(), |url| {
-        // Prefer macOS `open` so Dropbox always hits the system browser, not a webview.
-        let opened = std::process::Command::new("/usr/bin/open")
-            .arg(url)
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !opened {
-            handle
-                .opener()
-                .open_url(url, None::<&str>)
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
-        }
-        Ok(())
-    })
-    .map_err(|e| e.to_string())?;
-    Ok(dropbox_delivery::probe(&key))
-}
-
-#[tauri::command]
-pub fn dropbox_disconnect(app: AppHandle) -> dropbox_delivery::DropboxProbe {
-    dropbox_delivery::disconnect();
-    let key = state(&app).config.read().dropbox_app_key.clone();
-    dropbox_delivery::probe(&key)
-}
-
-#[tauri::command]
 pub fn test_nas(app: AppHandle, nas_root: Option<String>) -> crate::delivery::nas::NasProbe {
     let configured = nas_root
         .filter(|s| !s.trim().is_empty())
@@ -745,12 +675,6 @@ pub fn mount_network_url(url: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn test_dropbox(app: AppHandle) -> dropbox_delivery::DropboxProbe {
-    let key = state(&app).config.read().dropbox_app_key.clone();
-    dropbox_delivery::probe(&key)
-}
-
-#[tauri::command]
 pub fn pick_directory(_app: AppHandle) -> Result<Option<String>, String> {
     // Intentionally disabled. macOS NSOpenPanel / folder pickers beachball when a
     // network volume under /Volumes is stalled. Use mounted-share buttons + typed paths.
@@ -772,4 +696,11 @@ pub fn active_ingests(app: AppHandle) -> Result<Vec<i64>, String> {
     let state = state(&app);
     let db = state.db.lock();
     db::active_ingest_ids(&db).map_err(|e| e.to_string())
+}
+
+/// Every request of the drop-a-show screens. See `show_drop::desk`.
+#[tauri::command]
+pub async fn desk(app: AppHandle, name: String, args: serde_json::Value) -> Result<serde_json::Value, String> {
+    let desk = Arc::clone(&app.state::<Arc<show_drop::desk::Desk>>());
+    tauri::async_runtime::spawn_blocking(move || desk.call(&name, args)).await.map_err(|e| e.to_string())?
 }

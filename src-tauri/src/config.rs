@@ -38,10 +38,9 @@ pub struct AppConfig {
     pub filename_template: String,
     pub ffmpeg_path: String,
     pub ffprobe_path: String,
-    pub dropbox_app_key: String,
-    /// Optional. Needed if the Dropbox app is a confidential client (has an App secret).
+    /// Only when it differs from the one built into the app.
     #[serde(default)]
-    pub dropbox_app_secret: String,
+    pub dropbox_app_key: String,
     pub concurrent_transcodes: u32,
     pub space_headroom_percent: u32,
     /// Fixed free-space floor beyond percentage headroom (default 100 GB).
@@ -65,7 +64,6 @@ impl Default for AppConfig {
             ffmpeg_path: String::new(),
             ffprobe_path: String::new(),
             dropbox_app_key: std::env::var("DROPBOX_APP_KEY").unwrap_or_default(),
-            dropbox_app_secret: std::env::var("DROPBOX_APP_SECRET").unwrap_or_default(),
             concurrent_transcodes: 1,
             space_headroom_percent: 20,
             space_safety_reserve_bytes: 100 * 1024 * 1024 * 1024, // 100 GB
@@ -199,6 +197,13 @@ impl AppConfig {
         }
         fs::write(path, serde_json::to_string_pretty(self)?)?;
         Ok(())
+    }
+
+    /// An app key names the app to Dropbox and isn't a secret. Release builds
+    /// carry LEMG's, so coworkers never see or type one.
+    pub fn dropbox_key(&self) -> String {
+        let own = self.dropbox_app_key.trim();
+        if own.is_empty() { option_env!("LEMG_DROPBOX_APP_KEY").unwrap_or("").trim().to_string() } else { own.to_string() }
     }
 
     /// Merge missing built-in types and upgrade default templates to include `{session}` / `{quarter}`.

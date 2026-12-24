@@ -46,6 +46,8 @@ pub struct Me {
     pub email: String,
     pub team: bool,
     pub problem: Option<String>,
+    /// The problem is the internet, and passes by itself.
+    pub offline: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -186,10 +188,10 @@ impl Desk {
             return Me { app_ready, ..Default::default() };
         }
         match self.signed_in() {
-            Ok((_, a)) => Me { app_ready, connected: true, name: a.name, email: a.email, team: a.team_space.is_some(), problem: None },
+            Ok((_, a)) => Me { app_ready, connected: true, name: a.name, email: a.email, team: a.team_space.is_some(), ..Default::default() },
             Err(Error::SignedOut) => Me { app_ready, problem: Some("Dropbox signed this Mac out. Connect again to carry on.".into()), ..Default::default() },
             // Still connected as far as anyone knows; the internet just isn't there.
-            Err(e) => Me { app_ready, connected: true, problem: Some(e.to_string()), ..Default::default() },
+            Err(e) => Me { app_ready, connected: true, offline: e.is_temporary(), problem: Some(e.to_string()), ..Default::default() },
         }
     }
 

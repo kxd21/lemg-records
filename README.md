@@ -1,5 +1,64 @@
 # LEMG Records
 
+Drop a show, check how it was sorted, and it goes to LEMG's Dropbox in the right folder. Then copy one link for the client.
+
+**Prove it or ask.** The app reads the drive and never changes it, never replaces a file in Dropbox, and never says a drive is safe to erase.
+
+## Using it
+
+1. Open **LEMG Records**. The first time on each Mac, press **Connect Dropbox**, sign in with your LEMG account and press **Allow**.
+2. Drop a show folder, a whole drive or loose recordings on the window.
+3. Look over the result. The app asks about anything it can't tell, like which camera an unlabeled file is.
+4. Press **Upload to Dropbox**. You can close the app, lose the internet or unplug the drive. It carries on from where it stopped.
+5. Press **Get client link**, then **Copy**.
+
+```
+LEMG - Event Records/2026/Q4(OCT - DEC)/20261119-20_Client_Show/
+├── Day 1 - Thu Nov 19/
+│   ├── 01 Opening Remarks.mp4            ← program
+│   ├── 02 Investor Panel.mp4
+│   └── Camera Angles/
+│       └── 01 Opening Remarks/
+│           ├── 01 Opening Remarks - CAM 1.mp4
+│           └── 01 Opening Remarks - Slides.mp4
+└── Day 2 - Fri Nov 20/ …
+```
+
+- A one-day show skips the day folder.
+- An existing quarter folder is used however it's spelled.
+- Recordings that are damaged, black, exact copies, very short or left rolling over several sessions stay on the drive, with the reason. You can still include most of them.
+- If a coworker already started the same show, the app asks whether to add to it.
+- The client link lets anyone who has it watch and download, and lets nobody change anything.
+
+## Installing it on a Mac
+
+Works on macOS 12 and later, Apple silicon and Intel.
+
+1. Open the `.dmg` and drag **LEMG Records** to **Applications**.
+2. Open it. macOS says it can't check the app, because it isn't registered with Apple. Press **Done**.
+3. Open **System Settings → Privacy & Security**, scroll down, and press **Open Anyway** next to LEMG Records. Confirm with your password. This happens once for each new version.
+4. If macOS asks to let the app read a removable drive, press **Allow**.
+
+Joining Apple's Developer Program and notarizing the build removes steps 2 and 3.
+
+The `.dmg` is made by the **Mac app** workflow on GitHub: open its latest run and download **LEMG Records for Mac**. Somebody sets up Dropbox once first: see [docs/dropbox-setup.md](docs/dropbox-setup.md).
+
+FFmpeg is optional. With `brew install ffmpeg` the app can also spot black cameras and make 1080p copies of recordings that clients may not be able to open.
+
+## Trying it without LEMG's Dropbox
+
+```bash
+cd crates/show-drop
+cargo test                      # sorting and uploading, against a stand-in Dropbox
+cargo run --example stand_in    # the same stand-in, to use with the app by hand
+```
+
+---
+
+# NAS tools
+
+The older flow, behind **NAS tools** in the app: transcodes an SSD to 1080p, then delivers to a mounted NAS and to a Dropbox folder template.
+
 Post-show media ingest for LEMG. This product is **not** Groundplan.
 
 Technicians plug in a recording SSD. LEMG Records detects the volume, attaches media to a **show** (create new or add to existing), scans read-only, lets the technician classify every recording, transcodes 1080p H.264 copies into local staging, verifies them, then delivers to a mounted NAS and Dropbox.
@@ -47,46 +106,21 @@ Multi-day conferences use **Create new show** once, then **Add media to existing
 | SAR/DAR/color preserve / staging cleanup / battery warn / concurrent workers | Not live |
 
 Database: `~/Library/Application Support/com.lemg.records/lemg-records.db`
+
 ## Requirements
 
 - macOS (Windows later)
 - Rust (`rustup`)
 - Node.js 20+
 - FFmpeg and ffprobe (`brew install ffmpeg`)
-- A Dropbox app key if you want cloud delivery (OAuth PKCE, no app secret in the repo)
-
-## Install on this Mac / other Macs
-
-Build a release `.app` and `.dmg`:
-
-```bash
-npm run build:mac
-```
-
-Outputs:
-
-- `src-tauri/target/release/bundle/macos/LEMG Records.app`
-- `src-tauri/target/release/bundle/dmg/LEMG Records_0.1.0_aarch64.dmg`
-- Shareable copies under `Release/` (do not use a folder named `Dist` — macOS treats it the same as Vite’s `dist`)
-
-**This Mac:** installed at `/Applications/LEMG Records.app`.
-
-**Other Macs:** share `Release/LEMG Records_0.1.0_aarch64.dmg`. Open the DMG → drag to Applications → first launch with **right-click → Open** (unsigned build). Every Mac also needs FFmpeg:
-
-```bash
-brew install ffmpeg
-```
-
-Apple Silicon only for this DMG. Rebuild on Intel hardware for Intel Macs.
+- A Dropbox app key if you want cloud delivery (OAuth PKCE, no app secret anywhere)
 
 ## Configure
 
 Open **Settings** in the app:
 
 - **NAS root** — mounted SMB path such as `/Volumes/Shows`, then **Test NAS** (checks mount + write + free space)
-- **Dropbox app key** — create a Dropbox app with Scoped access, register redirect URI exactly:
-  `http://127.0.0.1:53682/oauth`
-  then **Connect Dropbox** (tokens stored in macOS Keychain)
+- **Dropbox app key** — see [docs/dropbox-setup.md](docs/dropbox-setup.md). Sign-ins are kept in the macOS Keychain
 - **Staging folder** — prefer a dedicated media volume
 - Filename and folder templates
 

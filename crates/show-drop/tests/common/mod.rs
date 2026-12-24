@@ -50,6 +50,8 @@ pub struct World {
     pub uses: BTreeMap<String, usize>,
     pub refreshes: usize,
     pub no_team_folder: bool,
+    /// Milliseconds every upload call takes.
+    pub slow: u64,
     /// Signed in as someone outside the team.
     pub email: Option<String>,
 }
@@ -164,6 +166,10 @@ fn serve(s: TcpStream, world: &Mutex<World>) -> std::io::Result<()> {
     };
     if fault == Some(Fault::CutBefore) {
         return Ok(());
+    }
+    let slow = world.lock().unwrap().slow;
+    if name.starts_with("files/upload") {
+        std::thread::sleep(Duration::from_millis(slow));
     }
     let (code, out) = match fault {
         Some(Fault::Status(c)) => (c, json!({"error_summary": "scripted/", "error": {"retry_after": 0}})),
@@ -337,6 +343,39 @@ fn utc(at: &str) -> chrono::DateTime<chrono::Utc> {
     chrono::Local.from_local_datetime(&chrono::NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M").unwrap()).unwrap().to_utc()
 }
 
+/// Tests that have to look at a picture need it. Everything else runs without.
+pub fn have_ffmpeg() -> bool {
+    static HAVE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HAVE.get_or_init(|| {
+        let have = Command::new("ffmpeg").arg("-version").output().is_ok();
+        assert!(have || std::env::var("SHOW_DROP_NEEDS_FFMPEG").is_err(), "this machine should have FFmpeg");
+        have
+    })
+}
+
+/// The smallest file with a real index: right length, date and codec, no picture.
+fn bare_mp4(at: chrono::DateTime<chrono::Utc>, secs: u32, codec: &[u8; 4], salt: &str) -> Vec<u8> {
+    fn atom(kind: &[u8; 4], body: &[&[u8]]) -> Vec<u8> {
+        let body = body.concat();
+        [&(body.len() as u32 + 8).to_be_bytes()[..], kind, &body].concat()
+    }
+    let made = (at.timestamp() + 2_082_844_800) as u32;
+    let mut mvhd = vec![0u8; 100];
+    mvhd[4..8].copy_from_slice(&made.to_be_bytes());
+    mvhd[12..16].copy_from_slice(&1000u32.to_be_bytes());
+    mvhd[16..20].copy_from_slice(&(secs * 1000).to_be_bytes());
+    let mut hdlr = vec![0u8; 24];
+    hdlr[8..12].copy_from_slice(b"vide");
+    let mut entry = vec![0u8; 78];
+    entry[24..26].copy_from_slice(&1920u16.to_be_bytes());
+    entry[26..28].copy_from_slice(&1080u16.to_be_bytes());
+    let stsd = atom(b"stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1], &atom(codec, &[&entry])]);
+    let mdia = atom(b"mdia", &[&atom(b"hdlr", &[&hdlr]), &atom(b"minf", &[&atom(b"stbl", &[&stsd])])]);
+    // Index last, as recorders write it, so a cut-off file loses it.
+    let picture = salt.as_bytes().repeat(200);
+    [atom(b"ftyp", &[b"isom\0\0\0\0"]), atom(b"mdat", &[&picture]), atom(b"moov", &[&atom(b"mvhd", &[&mvhd]), &atom(b"trak", &[&mdia])])].concat()
+}
+
 impl Drive {
     pub fn new() -> Self {
         eastern();
@@ -357,6 +396,13 @@ impl Drive {
         let t = utc(start);
         let secs = minutes * 60;
         let video = if look == "black" { format!("color=black:s=64x36:r=1:d={secs}") } else { format!("testsrc2=s=64x36:r=1:d={secs},hue=h={}", look.bytes().map(|b| b as u32 * 7).sum::<u32>() % 360) };
+        if !have_ffmpeg() {
+            let tag = if codec.contains(&"prores_ks") { b"apcn" } else { b"avc1" };
+            std::fs::write(&p, bare_mp4(t, secs, tag, &format!("{look}{rel}"))).unwrap();
+            let f = std::fs::File::options().write(true).open(&p).unwrap();
+            f.set_modified((t + chrono::Duration::seconds(secs as i64)).into()).unwrap();
+            return p;
+        }
         let out = Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "lavfi", "-i", &video, "-metadata", &format!("comment={look}{rel}")])
             .args(["-metadata", &format!("creation_time={}", t.format("%Y-%m-%dT%H:%M:%SZ"))])

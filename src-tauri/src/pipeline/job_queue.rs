@@ -634,7 +634,7 @@ fn try_dropbox(app: &AppHandle, state: &Arc<AppState>, ingest_id: i64) -> anyhow
         let db = state.db.lock();
         db::task_id(&db, recording_id, "dropbox")?
     };
-    if config.dropbox_app_key.trim().is_empty() || !dropbox_delivery::is_connected() {
+    if config.dropbox_key().is_empty() || !dropbox_delivery::is_connected() {
         let db = state.db.lock();
         db::update_task(&db, task_id, "Waiting for Dropbox", 0.0, None, None, Some("Connect Dropbox in Settings"), None, None, None)?;
         return Ok(true);
@@ -679,7 +679,7 @@ fn try_dropbox(app: &AppHandle, state: &Arc<AppState>, ingest_id: i64) -> anyhow
         db::set_ingest_status(&db, ingest_id, "Delivering", None)?;
     }
     let app2 = app.clone();
-    match dropbox_delivery::upload_file(&config.dropbox_app_key, Path::new(&staging_path), &dest, checkpoint, |done, total, pct, ck| {
+    match dropbox_delivery::upload_file(&config.dropbox_key(), Path::new(&staging_path), &dest, checkpoint, |done, total, pct, ck| {
         let db = state.db.lock();
         let _ = db::update_task(&db, task_id, "Uploading", pct, None, None, None, ck.as_deref(), Some(done as i64), Some(total as i64));
         emit_progress(&app2, ingest_id, recording_id, "dropbox", "Uploading", pct, None, None);
@@ -816,7 +816,7 @@ fn deliver_export_preview_dropbox(
     let dest = crate::services::naming_engine::preview_beside_video(video_path);
     let dest_str = dest.to_string_lossy().replace('\\', "/");
     dropbox_delivery::upload_file(
-        &config.dropbox_app_key,
+        &config.dropbox_key(),
         &preview,
         &dest_str,
         None,

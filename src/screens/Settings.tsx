@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import {
   api,
   type AppConfig,
-  type DropboxProbe,
   type MountedShare,
   type NasProbe,
   type NetworkServer,
 } from "../lib/api";
+import { desk, type Me } from "../show/desk";
 import { Field, GhostButton, PrimaryButton, inputClass } from "../components/ui";
+
+const REDIRECT = "http://127.0.0.1:53682/oauth";
 
 export function SettingsScreen({ onBack }: { onBack: () => void }) {
   const [config, setConfig] = useState<AppConfig | null>(null);
@@ -15,7 +17,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [nasProbe, setNasProbe] = useState<NasProbe | null>(null);
-  const [dropboxProbe, setDropboxProbe] = useState<DropboxProbe | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
   const [shares, setShares] = useState<MountedShare[]>([]);
   const [servers, setServers] = useState<NetworkServer[]>([]);
 
@@ -32,13 +34,13 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
       const c = await api.config();
       setConfig(c);
       const [dbxResult, mountsResult, smbResult] = await Promise.allSettled([
-        api.testDropbox(),
+        desk.me(),
         api.listMountedShares(),
         api.listSmbServers(),
       ]);
 
       const mounts = mountsResult.status === "fulfilled" ? mountsResult.value : [];
-      if (dbxResult.status === "fulfilled") setDropboxProbe(dbxResult.value);
+      if (dbxResult.status === "fulfilled") setMe(dbxResult.value);
       setShares(mounts);
       if (smbResult.status === "fulfilled") setServers(smbResult.value);
 
@@ -166,7 +168,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
     setMsg(null);
     try {
       await api.saveConfig(config);
-      setDropboxProbe(await api.testDropbox());
+      setMe(await desk.me());
       await refreshNetwork();
       setMsg("Saved.");
     } catch (e) {
@@ -185,6 +187,50 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
       </p>
 
       <section className="mt-8 rounded-2xl border border-white/[0.06] bg-panel/90 p-6">
+        <h2 className="text-base font-semibold tracking-tight">Dropbox</h2>
+        <p className={`mt-2 text-sm ${me?.connected ? "text-ok" : "text-warn"}`}>
+          {me?.connected ? `Connected as ${me.name || "your account"}${me.email ? ` (${me.email})` : ""}.` : "Not connected on this Mac. Connect from the first screen."}
+        </p>
+        <details className="mt-4" open={!!me && !me.app_ready}>
+          <summary className="cursor-pointer text-sm text-muted hover:text-text">Set up the Dropbox app (one person, once)</summary>
+          <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-muted">
+            <li>Go to dropbox.com/developers/apps and press Create app. Choose Scoped access, then Full Dropbox.</li>
+            <li>
+              Under Permissions, turn on account_info.read, files.metadata.read, files.content.read, files.content.write, sharing.read and
+              sharing.write. Press Submit.
+            </li>
+            <li>Under Settings, add this to Redirect URIs: {REDIRECT}</li>
+            <li>Under Settings, press Enable additional users, so coworkers can connect too.</li>
+            <li>Copy the App key into the box below and save. Leave the App secret where it is. This app never needs it.</li>
+          </ol>
+          <div className="mt-4 grid gap-4">
+            <Field label="Dropbox app key" hint="Leave blank to use the one built into the app.">
+              <input
+                className={inputClass()}
+                value={config.dropbox_app_key}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => setConfig({ ...config, dropbox_app_key: e.target.value.trim() })}
+              />
+            </Field>
+            <Field label="Folder for the older NAS flow" hint="Shows you drop on the first screen go to LEMG - Event Records and ignore this.">
+              <input
+                className={inputClass()}
+                value={config.dropbox_folder_template}
+                onChange={(e) => setConfig({ ...config, dropbox_folder_template: e.target.value })}
+              />
+            </Field>
+            <div className="flex items-center gap-3">
+              <PrimaryButton size="sm" disabled={busy} onClick={save}>
+                Save
+              </PrimaryButton>
+              {msg ? <span className="text-sm text-muted">{msg}</span> : null}
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <section className="mt-6 rounded-2xl border border-white/[0.06] bg-panel/90 p-6">
         <h2 className="text-base font-semibold tracking-tight">NAS</h2>
         <p className="mt-2 text-sm text-muted">
           Finder shows <span className="font-medium text-text">LEMG_NAS</span> under Network. That is
@@ -318,181 +364,6 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
               </p>
             ) : null}
           </div>
-        </div>
-      </section>
-
-      <section className="mt-6 rounded-2xl border border-white/[0.06] bg-panel/90 p-6">
-        <h2 className="text-base font-semibold tracking-tight">Dropbox</h2>
-        <div
-          className={`mt-3 rounded-lg border px-3 py-2 text-sm ${
-            dropboxProbe?.connected
-              ? "border-ok/30 bg-ok/10 text-ok"
-              : "border-warn/30 bg-warn/10 text-warn"
-          }`}
-        >
-          {dropboxProbe?.connected
-            ? dropboxProbe.message
-            : "Not connected yet. Pasting the redirect URI (the 127.0.0.1 address) into Dropbox only registers the callback — you still must click Connect Dropbox below and Allow in the browser."}
-        </div>
-        <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs text-muted">
-          <li>
-            Open{" "}
-            <span className="text-text/80">dropbox.com/developers/apps</span> → your app.
-          </li>
-          <li>
-            <span className="text-text/80">Permissions</span>: enable account_info.read, files.content.write,
-            files.content.read, files.metadata.read → <span className="text-text/80">Submit</span>.
-          </li>
-          <li>
-            <span className="text-text/80">Settings → OAuth 2 → Redirect URIs</span>: paste the URI below
-            (Copy), then Add.
-          </li>
-          <li>
-            Copy <span className="text-text/80">App key</span> and{" "}
-            <span className="text-text/80">App secret</span> into the fields below (not the URI).
-          </li>
-          <li>
-            Click <span className="text-text/80">Connect Dropbox</span>, keep this window open, click{" "}
-            <span className="text-text/80">Allow</span> in the browser until you see “LEMG Records / Dropbox
-            connected”.
-          </li>
-        </ol>
-        <div className="mt-4 grid gap-4">
-          <Field label="Dropbox app key" hint="App key from Dropbox Settings tab — never the redirect URI.">
-            <input
-              className={inputClass()}
-              value={config.dropbox_app_key}
-              placeholder="e.g. t3fipi…"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => setConfig({ ...config, dropbox_app_key: e.target.value.trim() })}
-            />
-          </Field>
-          <Field
-            label="Dropbox app secret"
-            hint="App secret from the same Settings tab. Required for most Dropbox apps."
-          >
-            <input
-              className={inputClass()}
-              type="password"
-              value={config.dropbox_app_secret || ""}
-              placeholder="Paste App secret"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => setConfig({ ...config, dropbox_app_secret: e.target.value.trim() })}
-            />
-          </Field>
-          <div>
-            <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-muted">
-              Redirect URI — paste this into Dropbox only (not into App key)
-            </p>
-            <div className="flex items-center gap-2">
-              <p className="flex-1 rounded-lg border border-line bg-panel-2 px-3 py-2 font-mono text-xs text-text">
-                {dropboxProbe?.redirect_uri || "http://127.0.0.1:53682/oauth"}
-              </p>
-              <GhostButton
-                size="sm"
-                onClick={async () => {
-                  const uri = dropboxProbe?.redirect_uri || "http://127.0.0.1:53682/oauth";
-                  try {
-                    await navigator.clipboard.writeText(uri);
-                    setMsg("Redirect URI copied — paste it into Dropbox OAuth Redirect URIs, then click Connect Dropbox here.");
-                  } catch {
-                    setMsg(`Copy this URI manually: ${uri}`);
-                  }
-                }}
-              >
-                Copy
-              </GhostButton>
-            </div>
-          </div>
-          <Field
-            label="Dropbox folder template"
-            hint="Same year/quarter layout. A Preview still is uploaded next to each export."
-          >
-            <input
-              className={inputClass()}
-              value={config.dropbox_folder_template}
-              onChange={(e) => setConfig({ ...config, dropbox_folder_template: e.target.value })}
-            />
-          </Field>
-          <div className="flex flex-wrap items-center gap-2">
-            <PrimaryButton
-              disabled={busy || !config.dropbox_app_key.trim()}
-              onClick={async () => {
-                setBusy(true);
-                setMsg(null);
-                try {
-                  if (!config.dropbox_app_secret?.trim()) {
-                    setMsg(
-                      "App secret is empty. Paste the App secret from Dropbox (Settings tab), Save is automatic when you Connect.",
-                    );
-                  }
-                  await api.saveConfig(config);
-                  const probe = await api.dropboxConnect(
-                    config.dropbox_app_key,
-                    config.dropbox_app_secret || undefined,
-                  );
-                  setDropboxProbe(probe);
-                  setMsg(probe.connected ? "Dropbox connected." : probe.message);
-                } catch (e) {
-                  setMsg(String(e));
-                  try {
-                    setDropboxProbe(await api.testDropbox());
-                  } catch {
-                    // Keep the original connection error; it is more useful.
-                  }
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              {busy ? "Waiting for browser… click Allow" : "Connect Dropbox"}
-            </PrimaryButton>
-            <GhostButton
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                setMsg(null);
-                try {
-                  setDropboxProbe(await api.dropboxDisconnect());
-                  setMsg("Dropbox disconnected.");
-                } catch (e) {
-                  setMsg(`Could not disconnect Dropbox: ${String(e)}`);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              Disconnect
-            </GhostButton>
-            <GhostButton
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                setMsg(null);
-                try {
-                  setDropboxProbe(await api.testDropbox());
-                } catch (e) {
-                  setMsg(`Could not test Dropbox: ${String(e)}`);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              Test Dropbox
-            </GhostButton>
-          </div>
-          {msg ? (
-            <p className={`text-sm ${String(msg).toLowerCase().includes("connected") && !String(msg).toLowerCase().includes("not") ? "text-ok" : "text-warn"}`}>
-              {msg}
-            </p>
-          ) : null}
-          {dropboxProbe && !msg ? (
-            <p className={`text-sm ${dropboxProbe.connected ? "text-ok" : "text-warn"}`}>
-              {dropboxProbe.message}
-            </p>
-          ) : null}
         </div>
       </section>
 

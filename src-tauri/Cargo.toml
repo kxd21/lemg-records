@@ -1,6 +1,6 @@
 [package]
 name = "lemg-records"
-version = "0.1.6"
+version = "0.2.0"
 description = "LEMG Records — post-show media ingest"
 authors = ["LEMG"]
 edition = "2021"
@@ -26,7 +26,9 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde", "clock"] }
 anyhow = "1"
 thiserror = "1"
-keyring = "3"
+# Without this feature sign-ins are only kept until the app closes.
+keyring = { version = "3", features = ["apple-native"] }
+show-drop = { path = "../crates/show-drop" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls"] }
 base64 = "0.22"
 rand = "0.8"

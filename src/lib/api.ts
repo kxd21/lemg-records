@@ -250,7 +250,6 @@ export interface AppConfig {
   ffmpeg_path: string;
   ffprobe_path: string;
   dropbox_app_key: string;
-  dropbox_app_secret?: string;
   concurrent_transcodes: number;
   space_headroom_percent: number;
   media_extensions: string[];
@@ -285,14 +284,6 @@ export interface NasProbe {
   path: string;
   free_bytes?: number | null;
   message: string;
-}
-
-export interface DropboxProbe {
-  connected: boolean;
-  account?: string | null;
-  email?: string | null;
-  message: string;
-  redirect_uri: string;
 }
 
 export interface MountedShare {
@@ -331,15 +322,7 @@ export const api = {
     invoke<PreviewFrame[]>("preview_frames", { sourceFileId, ingestId }),
   previewVolumeFile: (mountPath: string, relativePath: string) =>
     invoke<PreviewFrame[]>("preview_volume_file", { mountPath, relativePath }),
-  dropboxConnect: (appKey?: string, appSecret?: string) =>
-    invoke<DropboxProbe>("dropbox_connect", {
-      appKey: appKey ?? null,
-      appSecret: appSecret ?? null,
-    }),
-  dropboxDisconnect: () => invoke<DropboxProbe>("dropbox_disconnect"),
-  dropboxStatus: () => invoke<DropboxProbe>("dropbox_status"),
   testNas: (nasRoot?: string) => invoke<NasProbe>("test_nas", { nasRoot: nasRoot ?? null }),
-  testDropbox: () => invoke<DropboxProbe>("test_dropbox"),
   listMountedShares: () => invoke<MountedShare[]>("list_mounted_shares"),
   listSmbServers: () => invoke<NetworkServer[]>("list_smb_servers"),
   openConnectToServer: () => invoke<void>("open_connect_to_server"),

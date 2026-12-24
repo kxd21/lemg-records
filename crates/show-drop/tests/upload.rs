@@ -359,6 +359,9 @@ fn a_dropbox_without_the_records_folder_is_explained_and_nothing_is_made() {
 
 #[test]
 fn copies_for_clients_who_cannot_open_the_originals() {
+    if !have_ffmpeg() {
+        return;
+    }
     let (v, m, mac) = (Drive::new(), Mock::start(), Mac::new());
     v.film_with(&format!("{SHOW}/Opening/Opening - Program.mov"), "2026-11-19 09:00", 2, "a", &["-c:v", "prores_ks"]);
     v.film(&format!("{SHOW}/Opening/Opening - CAM 1.mp4"), "2026-11-19 09:00", 2, "b");

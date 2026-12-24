@@ -242,6 +242,8 @@ pub fn build(scan: &Scan, a: &Answers, existing: Option<&Existing>) -> Plan {
             Some(("Audio files aren't part of the client folder".into(), true))
         } else if let Some(d) = short {
             Some((format!("It's only {} seconds long, so it looks like a test clip", d / 1000), true))
+        } else if read_role(f.stem()).channel.is_some_and(|c| a.channels.get(&c).is_some_and(|v| v == SKIP)) {
+            Some(("You left this channel out".into(), true))
         } else if read_role(f.stem()).role == Some(Role::Multiview) {
             Some(("It's the multiview, not a client angle".into(), true))
         } else {
@@ -450,7 +452,10 @@ pub fn build(scan: &Scan, a: &Answers, existing: Option<&Existing>) -> Plan {
                     continue;
                 }
                 let same_name = x.title.is_some() && x.title == y.title && !x.take && !y.take;
-                let roles = |c: &Cluster| c.items.iter().map(|i| (i.role.clone(), i.read.channel.clone())).collect::<BTreeSet<_>>();
+                let roles = |c: &Cluster| {
+                    // Two files that say nothing about themselves don't clash.
+                    c.items.iter().map(|i| (i.role.clone(), i.read.channel.clone())).filter(|r| *r != (None, None)).collect::<BTreeSet<_>>()
+                };
                 let same_time = x.span().zip(y.span()).is_some_and(|(p, q)| {
                     let o = overlap(p, q);
                     o * 10 >= secs(p) * 6 && o * 10 >= secs(q) * 6
@@ -664,7 +669,7 @@ pub fn build(scan: &Scan, a: &Answers, existing: Option<&Existing>) -> Plan {
                 1 => format!("One recording: {}", files[0]),
                 n => format!("{n} recordings, such as {}", files[0]),
             },
-            choices: angle_choices(),
+            choices: angle_choices().into_iter().chain([Choice { value: SKIP.into(), label: SKIP.into() }]).collect(),
             suggestion: Some(format!("CAM {n}")),
         });
     }
@@ -794,6 +799,9 @@ pub fn build(scan: &Scan, a: &Answers, existing: Option<&Existing>) -> Plan {
 fn count(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
+
+/// Answer for a channel nobody needs, like bars or a spare input.
+const SKIP: &str = "Leave out";
 
 fn angle_choices() -> Vec<Choice> {
     ["Program", "CAM 1", "CAM 2", "CAM 3", "CAM 4", "CAM 5", "CAM 6", "CAM 7", "CAM 8", "Slides", "Stream"]

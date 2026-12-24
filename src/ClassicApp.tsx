@@ -70,8 +70,8 @@ function messageFrom(error: unknown): string {
   return String(error).replace(/^Error:\s*/, "");
 }
 
-export default function App() {
-  const [view, setView] = useState<View>("home");
+export default function ClassicApp({ onLeave, startAt = "home" }: { onLeave: () => void; startAt?: View }) {
+  const [view, setView] = useState<View>(startAt);
   const [home, setHome] = useState<HomeState | null>(null);
   const [volume, setVolume] = useState<DetectedVolume | null>(null);
   const [inspecting, setInspecting] = useState(false);
@@ -183,7 +183,7 @@ export default function App() {
   }
 
   if (view === "settings") {
-    return <SettingsScreen onBack={goHome} />;
+    return <SettingsScreen onBack={startAt === "settings" ? onLeave : goHome} />;
   }
 
   if (view === "detect" && volume) {
@@ -381,6 +381,9 @@ export default function App() {
             Try again
           </button>
         ) : null}
+        <button type="button" className="text-sm text-muted hover:text-text" onClick={onLeave}>
+          ← Drop a show
+        </button>
       </div>
     );
   }
@@ -405,6 +408,7 @@ export default function App() {
         }
       }}
       onSettings={() => setView("settings")}
+      onLeave={onLeave}
       onCommandCenter={() => setView("command-center")}
       onClearRecents={() => refreshHome()}
       error={homeError}

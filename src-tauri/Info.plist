@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSRemovableVolumesUsageDescription</key>
+  <string>LEMG Records reads the recordings on the drive you drop. It never changes the drive.</string>
+  <key>NSNetworkVolumesUsageDescription</key>
+  <string>LEMG Records reads the recordings in the folder you drop. It never changes them.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>LEMG Records reads the recordings in the folder you drop. It never changes them.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>LEMG Records reads the recordings in the folder you drop. It never changes them.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>LEMG Records reads the recordings in the folder you drop. It never changes them.</string>
+</dict>
+</plist>

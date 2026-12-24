@@ -1,0 +1,71 @@
+name: Mac app
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Apple silicon. The app it makes runs on Intel Macs too.
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      # Names LEMG's app to Dropbox. Not a secret; see docs/dropbox-setup.md.
+      LEMG_DROPBOX_APP_KEY: ${{ vars.LEMG_DROPBOX_APP_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-apple-darwin,aarch64-apple-darwin
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+            crates/show-drop/target
+          key: mac-${{ hashFiles('src-tauri/Cargo.lock', 'crates/show-drop/Cargo.lock') }}
+      - run: npm ci
+      - name: Test sorting and uploading on a Mac
+        run: cargo test --locked --manifest-path crates/show-drop/Cargo.toml
+      - run: npm run build
+      - name: Test the app, including the Keychain
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build
+        # "-" signs it just enough to run on Apple silicon. Apple hasn't checked
+        # it, so the first launch still needs Open Anyway.
+        run: >
+          npx tauri build --target universal-apple-darwin --bundles app,dmg
+          --config '{"bundle":{"createUpdaterArtifacts":false,"macOS":{"signingIdentity":"-"}}}'
+      - name: Open it once
+        run: |
+          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/LEMG Records.app"
+          codesign --verify --deep --strict "$APP"
+          lipo -archs "$APP/Contents/MacOS/lemg-records"
+          open "$APP"
+          sleep 15
+          pgrep -x lemg-records
+          ls ~/Library/Application\ Support/com.lemg.records
+          test -f ~/Library/Application\ Support/com.lemg.records/shows.lock
+          screencapture -x screen.png || true
+          pkill -x lemg-records
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LEMG Records for Mac
+          path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            screen.png
+          retention-days: 30

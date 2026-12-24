@@ -14,7 +14,10 @@ mod state;
 use crate::config::AppConfig;
 use crate::pipeline::job_queue;
 use crate::state::AppState;
+use rand::RngCore;
+use show_drop::desk::{Desk, Setup};
 use tauri::Manager;
+use tauri_plugin_opener::OpenerExt;
 
 pub fn human_bytes(n: u64) -> String {
     format_bytes(n)
@@ -54,6 +57,54 @@ mod formatting_tests {
     }
 }
 
+/// Dropbox and the Keychain. A debug build can be pointed at the stand-in
+/// Dropbox from the tests instead; release builds have no such switch.
+fn dropbox_backend() -> (show_drop::dropbox::Endpoints, Box<dyn show_drop::desk::Vault>) {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("LEMG_STAND_IN_DROPBOX") {
+        struct Memory(std::sync::Mutex<Option<String>>);
+        impl show_drop::desk::Vault for Memory {
+            fn get(&self) -> Option<String> {
+                self.0.lock().unwrap().clone()
+            }
+            fn set(&self, token: &str) -> anyhow::Result<()> {
+                *self.0.lock().unwrap() = Some(token.into());
+                Ok(())
+            }
+            fn clear(&self) {
+                *self.0.lock().unwrap() = None;
+            }
+        }
+        let ep = show_drop::dropbox::Endpoints { api: format!("{url}/2"), content: format!("{url}/2"), token: format!("{url}/token") };
+        return (ep, Box::new(Memory(Default::default())));
+    }
+    (Default::default(), Box::new(delivery::dropbox::Keychain))
+}
+
+fn open_desk(app: &tauri::AppHandle, config: &AppConfig, paths: &paths::AppPaths) -> anyhow::Result<std::sync::Arc<Desk>> {
+    let handle = app.clone();
+    let (endpoints, vault) = dropbox_backend();
+    let desk = Desk::open(
+        Setup {
+            dir: paths.app_data.clone(),
+            endpoints,
+            settings: show_drop::desk::default_settings(&paths.app_data),
+            vault,
+            open_url: Box::new(move |url| Ok(handle.opener().open_url(url, None::<&str>)?)),
+            random: || {
+                let mut b = [0u8; 48];
+                rand::thread_rng().fill_bytes(&mut b);
+                b
+            },
+        },
+        &config.dropbox_key(),
+    )?;
+    desk.set_ffmpeg(std::path::Path::new(&config.ffmpeg_path).parent().map(|p| p.to_path_buf()).into_iter().collect());
+    let later = desk.clone();
+    std::thread::spawn(move || later.resume_unfinished());
+    Ok(desk)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = human_bytes(0);
@@ -79,6 +130,7 @@ pub fn run() {
             crate::db::recover_interrupted(&db)?;
             let (state, wake_rx) = AppState::new(db, config.clone(), paths);
             app.manage(state.clone());
+            app.manage(open_desk(app.handle(), &config, &state.paths)?);
 
             // Auto-mount NAS on startup (uses cached Keychain creds, non-blocking for /Volumes paths).
             if !config.nas_root.trim().is_empty() {
@@ -112,11 +164,7 @@ pub fn run() {
             commands::retry_task,
             commands::preview_frames,
             commands::preview_volume_file,
-            commands::dropbox_status,
-            commands::dropbox_connect,
-            commands::dropbox_disconnect,
             commands::test_nas,
-            commands::test_dropbox,
             commands::list_mounted_shares,
             commands::list_smb_servers,
             commands::open_connect_to_server,
@@ -124,6 +172,7 @@ pub fn run() {
             commands::pick_directory,
             commands::clear_recents,
             commands::active_ingests,
+            commands::desk,
         ])
         .run(tauri::generate_context!())
         .expect("error while running LEMG Records");

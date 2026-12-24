@@ -20,7 +20,9 @@ fn a_switcher_drive_sorts_itself_with_no_questions() {
             for cam in ["CAM 1", "CAM 2"] {
                 v.film(&format!("{r}/{day}/Founders/Video ISO Files/Founders {cam} {clip}.mp4"), &at, 20, &format!("{cam}{day}{clip}"));
             }
-            v.film(&format!("{r}/{day}/Founders/Video ISO Files/Founders CAM 5 {clip}.mp4"), &at, 20, "black");
+            if have_ffmpeg() {
+                v.film(&format!("{r}/{day}/Founders/Video ISO Files/Founders CAM 5 {clip}.mp4"), &at, 20, "black");
+            }
         }
     }
     v.write(&format!("{r}/Day 1/Founders/Founders.drp"), b"project");
@@ -46,7 +48,7 @@ fn a_switcher_drive_sorts_itself_with_no_questions() {
     want.sort();
     assert_eq!(tos(&p), want);
     assert_eq!(p.not_recordings, 1, "only the project file; Mac junk is invisible");
-    assert!(reason(&p, "Founders CAM 5 01.mp4").contains("black"));
+    assert!(!have_ffmpeg() || reason(&p, "Founders CAM 5 01.mp4").contains("black"));
     assert!(reason(&p, "Founders CAM 3 01.mp4").contains("cut short"));
     assert!(reason(&p, "Founders 01 copy.mp4").contains("exact copy") || p.left_out.iter().any(|l| l.reason.contains("exact copy")));
     assert_eq!(v.fingerprint(), before, "the drive was only read");
@@ -245,6 +247,9 @@ fn odd_names_parts_and_formats() {
     assert!(reason(&p, "empty.mp4").contains("empty"));
     assert!(reason(&p, "notes.mp4").contains("isn't a readable video"));
     assert_eq!(p.hard_to_open, 1, "ProRes is flagged");
+    if !have_ffmpeg() {
+        return;
+    }
     a.convert = Convert::HardToOpen;
     let p = build(&s, &a, None);
     assert_eq!(p.hard_to_open, 0);
@@ -273,4 +278,38 @@ fn dropping_loose_files_or_overlapping_folders() {
     let s = scan(&[v.at("USB"), a.clone(), v.at("USB")]);
     assert_eq!(s.files.len(), 1);
     assert_eq!(scan(&[a]).files.len(), 1);
+}
+
+#[test]
+fn two_unlabeled_recorders_at_the_same_moment_are_asked_about() {
+    let v = Drive::new();
+    let r = "20261119_Harbor Labs_Demo Day";
+    v.film(&format!("{r}/HyperDeck_0007.mp4"), "2026-11-19 14:00", 25, "a");
+    v.film(&format!("{r}/HyperDeck_0008.mov"), "2026-11-19 14:00", 25, "b");
+    let s = scan_plain(&path_of(&v.at(r)));
+    let p = build(&s, &Answers::default(), None);
+    assert_eq!(p.questions.iter().map(|q| q.kind.as_str()).collect::<Vec<_>>(), ["angle", "angle"]);
+    let angles = p.questions.iter().zip(["Program", "Slides"]).map(|(q, x)| (q.about.clone(), x.to_string())).collect();
+    let p = build(&s, &Answers { angles, ..Default::default() }, None);
+    assert!(p.ready);
+    assert_eq!(tos(&p), ["01 2-00 PM Session.mp4", "Camera Angles/01 2-00 PM Session/01 2-00 PM Session - Slides.mov"]);
+}
+
+#[test]
+fn a_channel_nobody_needs_can_be_left_out_in_one_answer() {
+    let v = Drive::new();
+    let r = "20261119_Harbor Labs_Demo Day";
+    for (hour, n) in [("09:00", "01"), ("10:00", "02")] {
+        for ch in ["1", "2"] {
+            v.film(&format!("{r}/CH{ch}/Channel {ch} {n}.mp4"), &format!("2026-11-19 {hour}"), 20, &format!("{ch}{n}"));
+        }
+    }
+    let s = scan_plain(&path_of(&v.at(r)));
+    let asked = build(&s, &Answers::default(), None);
+    let abouts: Vec<String> = asked.questions.iter().filter(|q| q.kind == "channel").map(|q| q.about.clone()).collect();
+    assert_eq!(abouts.len(), 2, "{:#?}", asked.questions);
+    let channels = [(abouts[0].clone(), "Program".to_string()), (abouts[1].clone(), "Leave out".to_string())].into();
+    let p = build(&s, &Answers { channels, ..Default::default() }, None);
+    assert!(p.ready, "{:#?}", p.questions);
+    assert_eq!((p.files, p.left_out.len()), (2, 2));
 }
