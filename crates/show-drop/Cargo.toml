@@ -1,0 +1,29 @@
+[package]
+name = "show-drop"
+version = "0.1.0"
+description = "Drop a show, sort it, upload it to Dropbox, hand back the client link"
+edition = "2021"
+
+# Kept out of the Tauri crate on purpose: everything here runs and is tested
+# without a Mac, a window or a real Dropbox account.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde", "clock"] }
+hex = "0.4"
+log = "0.4"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "blocking", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+unicode-normalization = "0.1"
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"
+
+# Hashing gigabytes in an unoptimised build takes forever.
+[profile.dev]
+opt-level = 2
