@@ -169,6 +169,7 @@ export const desk = {
   resume: (id: string) => call<null>("resume", { id }),
   settle: (id: string, file: string, keepBoth: boolean) => call<null>("settle", { id, file, keep_both: keepBoth }),
   forget: (id: string) => call<null>("forget", { id }),
+  copy: (id: string) => call<boolean>("copy", { id }),
   link: (id: string) => call<Link>("link", { id }),
 };
 

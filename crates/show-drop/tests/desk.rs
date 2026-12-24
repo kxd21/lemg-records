@@ -83,6 +83,11 @@ fn a_coworker_connects_drops_a_show_and_gets_a_link() {
     let l = d.call("link", json!({"id": id})).unwrap();
     assert_eq!((l["anyone_can_open"].as_bool(), l["can_edit"].as_bool()), (Some(true), Some(false)));
     assert_eq!(d.call("jobs", json!({})).unwrap()[0]["link"]["url"], l["url"], "the link is still there next time");
+    if cfg!(target_os = "macos") {
+        assert_eq!(d.call("copy", json!({"id": id})).unwrap(), true);
+        let held = std::process::Command::new("pbpaste").output().unwrap().stdout;
+        assert_eq!(String::from_utf8(held).unwrap(), l["url"].as_str().unwrap());
+    }
 }
 
 #[test]

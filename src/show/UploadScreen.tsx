@@ -152,8 +152,9 @@ function FileRow({ f }: { f: JobFile }) {
   );
 }
 
-/** Some Mac web views refuse the modern way, so there's an older one behind it. */
-async function copy(text: string): Promise<boolean> {
+/** The Mac's own clipboard first, then the web page's ways. */
+async function copy(id: string, text: string): Promise<boolean> {
+  if (await desk.copy(id).catch(() => false)) return true;
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -165,6 +166,7 @@ async function copy(text: string): Promise<boolean> {
 
 function ClientLink({ job, busy, onMake }: { job: Job; busy: boolean; onMake: () => void }) {
   const [copied, setCopied] = useState(false);
+  const [byHand, setByHand] = useState(false);
   const l = job.link;
   if (!l) {
     return (
@@ -195,13 +197,16 @@ function ClientLink({ job, busy, onMake }: { job: Job; busy: boolean; onMake: ()
         />
         <PrimaryButton
           onClick={async () => {
-            setCopied(await copy(l.url));
+            const done = await copy(job.id, l.url);
+            setCopied(done);
+            setByHand(!done);
             setTimeout(() => setCopied(false), 2500);
           }}
         >
           {copied ? "Copied ✓" : "Copy"}
         </PrimaryButton>
       </div>
+      {byHand ? <p className="mt-3 text-sm text-warn">The link is selected. Press Command and C to copy it.</p> : null}
       <p className={`mt-3 text-sm ${l.anyone_can_open && !l.can_edit ? "text-text/70" : "text-warn"}`}>
         {!l.anyone_can_open
           ? "This link only opens for people on LEMG's Dropbox team or with its password, so a client can't use it. A Dropbox admin can change that on the folder."

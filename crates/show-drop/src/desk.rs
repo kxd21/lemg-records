@@ -165,6 +165,7 @@ impl Desk {
                 Value::Null
             }
             "link" => json!(self.link(&text("id")?)?),
+            "copy" => json!(self.copy(&text("id")?)?),
             other => bail!("unknown request {other}"),
         })
     }
@@ -450,6 +451,17 @@ impl Desk {
         job.link = Some(link.clone());
         self.store.save(&job)?;
         Ok(json!(link))
+    }
+
+    /// Puts the client link on the Mac's clipboard. `false` where that isn't possible.
+    fn copy(&self, id: &str) -> Result<bool> {
+        let Some(link) = self.saved(id)?.link else { bail!("There's no link yet.") };
+        if !cfg!(target_os = "macos") {
+            return Ok(false);
+        }
+        let mut p = Command::new("/usr/bin/pbcopy").stdin(Stdio::piped()).spawn()?;
+        p.stdin.take().unwrap().write_all(link.url.as_bytes())?;
+        Ok(p.wait()?.success())
     }
 
     /// Keeps the Mac from sleeping while anything uploads. Ends with the app.
