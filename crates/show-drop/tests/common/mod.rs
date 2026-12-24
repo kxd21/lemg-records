@@ -50,6 +50,8 @@ pub struct World {
     pub uses: BTreeMap<String, usize>,
     pub refreshes: usize,
     pub no_team_folder: bool,
+    /// Signed in as someone outside the team.
+    pub email: Option<String>,
 }
 
 impl World {
@@ -108,7 +110,7 @@ impl Mock {
     }
 
     pub fn client(&self) -> show_drop::dropbox::Client {
-        let mut c = show_drop::dropbox::Client::new(self.endpoints(), "test-key", "refresh-me").unwrap();
+        let c = show_drop::dropbox::Client::new(self.endpoints(), "test-key", "refresh-me").unwrap();
         c.sign_in().unwrap();
         c
     }
@@ -186,6 +188,13 @@ fn meta(f: &Stored) -> Value {
 fn answer(name: &str, head: &BTreeMap<String, String>, body: &[u8], w: &mut World) -> (u16, Value) {
     if name == "token" {
         let form = String::from_utf8_lossy(body);
+        if form.contains("grant_type=authorization_code") {
+            assert!(!form.contains("secret"), "no secret is ever sent");
+            if !form.contains("code=good") || !form.contains("code_verifier=") {
+                return (400, json!({"error": "invalid_grant"}));
+            }
+            return (200, json!({"access_token": "x", "refresh_token": "refresh-me", "scope": "account_info.read files.metadata.read files.content.read files.content.write"}));
+        }
         if w.signed_out || !form.contains("refresh_token=refresh-me") || !form.contains("client_id=test-key") {
             return (400, json!({"error": "invalid_grant"}));
         }
@@ -207,8 +216,8 @@ fn answer(name: &str, head: &BTreeMap<String, String>, body: &[u8], w: &mut Worl
     let content = name.starts_with("files/upload_session");
     let arg: Value = if content { serde_json::from_str(&head["dropbox-api-arg"]).unwrap() } else { serde_json::from_slice(body).unwrap_or(Value::Null) };
     if name == "users/get_current_account" {
-        return (200, json!({"name": {"display_name": "Test Coworker"}, "email": "someone@example.com",
-            "root_info": {".tag": "team", "root_namespace_id": TEAM, "home_namespace_id": "1", "home_path": "/Someone Else"}}));
+        return (200, json!({"name": {"display_name": "Test Coworker"}, "email": w.email.as_deref().unwrap_or("someone@example.com"),
+            "root_info": {".tag": if w.email.is_some() { "user" } else { "team" }, "root_namespace_id": if w.email.is_some() { "9" } else { TEAM }, "home_namespace_id": "1", "home_path": "/Someone Else"}}));
     }
     // Without this header the real one shows a person's own folder instead.
     let rooted = head.get("dropbox-api-path-root").map(|h| serde_json::from_str::<Value>(h).unwrap()["root"] == TEAM);

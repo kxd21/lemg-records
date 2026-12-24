@@ -5,6 +5,7 @@ use chrono::NaiveDate;
 use reqwest::blocking::{Client as Http, Response};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -80,6 +81,91 @@ impl std::error::Error for Error {}
 
 type Result<T> = std::result::Result<T, Error>;
 
+/// What the Dropbox app must be allowed to do for a whole show to go through.
+pub const NEEDS: &[&str] = &["account_info.read", "files.metadata.read", "files.content.read", "files.content.write", "sharing.read", "sharing.write"];
+
+/// One browser sign-in, start to finish. Uses PKCE, so there is no app secret
+/// anywhere: not in the app, its settings or this repository.
+pub struct SignIn {
+    pub url: String,
+    pub state: String,
+    verifier: String,
+    redirect: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Granted {
+    pub refresh_token: String,
+    /// Permissions still switched off in the Dropbox app itself.
+    pub missing: Vec<String>,
+}
+
+impl SignIn {
+    /// `random` must be fresh, unguessable bytes.
+    pub fn begin(app_key: &str, redirect: &str, random: &[u8; 48]) -> Self {
+        let verifier = hex::encode(&random[..32]);
+        let state = hex::encode(&random[32..]);
+        let mut url = reqwest::Url::parse("https://www.dropbox.com/oauth2/authorize").unwrap();
+        url.query_pairs_mut()
+            .append_pair("client_id", app_key)
+            .append_pair("response_type", "code")
+            .append_pair("token_access_type", "offline")
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("code_challenge", &url64(&Sha256::digest(verifier.as_bytes())))
+            .append_pair("redirect_uri", redirect)
+            .append_pair("state", &state);
+        Self { url: url.into(), state, verifier, redirect: redirect.into() }
+    }
+
+    /// Reads the address the browser came back to. `None`: not ours, keep waiting.
+    pub fn code(&self, came_back_to: &str) -> Option<Result<String>> {
+        let url = reqwest::Url::parse("http://127.0.0.1").ok()?.join(came_back_to).ok()?;
+        let get = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
+        if url.path() != "/oauth" || get("state")? != self.state {
+            return None;
+        }
+        if let Some(e) = get("error") {
+            return Some(Err(Error::Other(if e == "access_denied" {
+                "You pressed Cancel in Dropbox, so nothing was connected.".into()
+            } else {
+                format!("Dropbox didn't finish the sign-in ({}).", get("error_description").unwrap_or(e))
+            })));
+        }
+        get("code").map(Ok)
+    }
+
+    pub fn finish(&self, ep: &Endpoints, app_key: &str, code: &str) -> Result<Granted> {
+        let http = Http::builder().timeout(Duration::from_secs(60)).build().map_err(|e| Error::Other(e.to_string()))?;
+        let form = [
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("client_id", app_key),
+            ("redirect_uri", self.redirect.as_str()),
+            ("code_verifier", self.verifier.as_str()),
+        ];
+        let v = read(http.post(&ep.token).form(&form).send().map_err(net)?)?;
+        let refresh = text(&v, "refresh_token");
+        if refresh.is_empty() {
+            return Err(Error::Other("Dropbox signed you in but didn't let the app stay signed in. Try connecting again.".into()));
+        }
+        let have: Vec<&str> = text(&v, "scope").split_whitespace().collect();
+        let missing = NEEDS.iter().filter(|n| !have.contains(n)).map(|n| n.to_string()).collect();
+        Ok(Granted { refresh_token: refresh.into(), missing })
+    }
+}
+
+fn url64(bytes: &[u8]) -> String {
+    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = c.iter().fold(0u32, |a, b| a << 8 | *b as u32) << (8 * (3 - c.len()));
+        for i in 0..=c.len() {
+            out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
 /// Header values must be plain ASCII, so "é" goes as `\u00e9`.
 pub fn ascii_json(v: &Value) -> String {
     let mut out = String::new();
@@ -107,15 +193,16 @@ pub struct Client {
     http: Http,
     ep: Endpoints,
     auth: Arc<Auth>,
-    path_root: Option<String>,
+    /// Shared by every copy of this client.
+    path_root: Arc<Mutex<Option<String>>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Account {
     pub name: String,
     pub email: String,
-    /// LEMG's shared team space rather than one person's own folder.
-    pub team_space: bool,
+    /// Id of LEMG's shared team space, when the account belongs to one.
+    pub team_space: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,11 +247,13 @@ impl Client {
     pub fn new(ep: Endpoints, app_key: &str, refresh_token: &str) -> Result<Self> {
         let http = Http::builder()
             .connect_timeout(Duration::from_secs(20))
+            // Notice a connection that died while the Mac slept.
+            .tcp_keepalive(Duration::from_secs(20))
             .timeout(Duration::from_secs(600))
             .build()
             .map_err(|e| Error::Other(e.to_string()))?;
         let auth = Auth { app_key: app_key.into(), refresh_token: refresh_token.into(), access: Mutex::new(None) };
-        Ok(Self { http, ep, auth: Arc::new(auth), path_root: None })
+        Ok(Self { http, ep, auth: Arc::new(auth), path_root: Arc::default() })
     }
 
     /// `refused` is a token Dropbox just turned down. If another upload has
@@ -202,7 +291,7 @@ impl Client {
         for _ in 0..3 {
             let token = self.token(refused.as_deref())?;
             let mut req = build(&token).bearer_auth(&token);
-            if let Some(ns) = &self.path_root {
+            if let Some(ns) = self.root() {
                 req = req.header("Dropbox-API-Path-Root", json!({".tag": "root", "root": ns}).to_string());
             }
             match read(req.send().map_err(net)?) {
@@ -229,19 +318,22 @@ impl Client {
         })
     }
 
+    /// The team space every call is pointed at, once signed in.
+    pub fn root(&self) -> Option<String> {
+        self.path_root.lock().unwrap().clone()
+    }
+
     /// Who is signed in. Also points every later call at the team space.
-    pub fn sign_in(&mut self) -> Result<Account> {
-        self.path_root = None;
+    pub fn sign_in(&self) -> Result<Account> {
         let v = self.rpc("users/get_current_account", &Value::Null)?;
         let root = &v["root_info"];
         let team = root[".tag"] == "team";
-        if let (true, Some(ns)) = (team, root["root_namespace_id"].as_str()) {
-            self.path_root = Some(ns.to_string());
-        }
+        let ns = root["root_namespace_id"].as_str().filter(|_| team).map(str::to_string);
+        *self.path_root.lock().unwrap() = ns.clone();
         Ok(Account {
             name: v["name"]["display_name"].as_str().unwrap_or("Dropbox").into(),
             email: v["email"].as_str().unwrap_or("").into(),
-            team_space: team,
+            team_space: ns,
         })
     }
 
@@ -283,7 +375,7 @@ impl Client {
         })?;
         let mut d = Destination {
             records: format!("/{}", text(hit, "name")),
-            personal: self.path_root.is_none() && hit["sharing_info"].is_null() && hit["shared_folder_id"].is_null(),
+            personal: self.root().is_none() && hit["sharing_info"].is_null() && hit["shared_folder_id"].is_null(),
             year: start.format("%Y").to_string(),
             ..Default::default()
         };
@@ -456,6 +548,19 @@ pub fn correct_offset(e: &Error) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sign_in_matches_the_published_pkce_example_and_ignores_strangers() {
+        // RFC 7636, appendix B.
+        let v = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        assert_eq!(url64(&Sha256::digest(v.as_bytes())), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+        let s = SignIn::begin("key", "http://127.0.0.1:53682/oauth", &[7; 48]);
+        assert!(s.url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Foauth") && !s.url.contains(&s.verifier));
+        assert!(s.code("/favicon.ico").is_none());
+        assert!(s.code("/oauth?code=abc&state=someone-else").is_none());
+        assert_eq!(s.code(&format!("/oauth?code=a%2Fb&state={}", s.state)), Some(Ok("a/b".into())));
+        assert!(s.code(&format!("/oauth?error=access_denied&state={}", s.state)).unwrap().is_err());
+    }
 
     #[test]
     fn names_with_accents_survive_the_header() {

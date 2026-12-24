@@ -3,6 +3,7 @@
 //! The rule everywhere: prove it or ask. Nothing in this crate writes to the
 //! dropped drive, replaces a file in Dropbox, or says a drive is safe to erase.
 
+pub mod desk;
 pub mod dropbox;
 pub mod hash;
 pub mod job;

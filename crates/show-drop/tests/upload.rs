@@ -2,7 +2,7 @@
 //! sign-ins and has other people in it. Client and show names are invented.
 mod common;
 use common::*;
-use show_drop::dropbox::{Destination, Error, RECORDS_FOLDER};
+use show_drop::dropbox::{Destination, Error, SignIn, RECORDS_FOLDER};
 use show_drop::job::{settle, FileState, Job, JobState, Running, Settings, Store};
 use show_drop::plan::{build, Answers, Convert, Existing};
 use show_drop::scan::Scan;
@@ -30,7 +30,7 @@ fn dest(m: &Mock, s: &Scan, a: &Answers) -> Destination {
 fn job(m: &Mock, s: &Scan, a: &Answers) -> Job {
     let p = build(s, a, None);
     assert!(p.ready, "{:#?}", p.questions);
-    Job::new(&p, s, &dest(m, s, a), None).unwrap()
+    Job::new(&p, s, &dest(m, s, a), &m.client().sign_in().unwrap(), None).unwrap()
 }
 
 struct Mac {
@@ -305,7 +305,7 @@ fn a_second_drive_joins_the_show_already_in_dropbox() {
     let have = Existing { folder: SHOW.into(), files: m.client().files_in(HOME).unwrap().into_iter().map(|f| f.rel).collect() };
     let p = build(&s, &a, Some(&have));
     assert!(p.ready, "{:#?}", p.questions);
-    let done = mac.go(&m, Job::new(&p, &s, &d, Some(SHOW)).unwrap());
+    let done = mac.go(&m, Job::new(&p, &s, &d, &m.client().sign_in().unwrap(), Some(SHOW)).unwrap());
     assert_eq!(done.state, JobState::Done);
     let mut want: Vec<String> = ["01 Opening.mp4", "02 Closing.mp4", "Camera Angles/01 Opening/01 Opening - CAM 1.mp4", "Camera Angles/01 Opening/01 Opening - CAM 2.mp4"].iter().map(|x| format!("{HOME}/{x}")).collect();
     want.sort();
@@ -317,7 +317,7 @@ fn a_second_drive_joins_the_show_already_in_dropbox() {
     let had = m.w().bytes_in;
     let have = Existing { folder: SHOW.into(), files: m.client().files_in(HOME).unwrap().into_iter().map(|f| f.rel).collect() };
     let p = build(&s, &a, Some(&have));
-    let done = mac.go(&m, Job::new(&p, &s, &d, Some(SHOW)).unwrap());
+    let done = mac.go(&m, Job::new(&p, &s, &d, &m.client().sign_in().unwrap(), Some(SHOW)).unwrap());
     assert_eq!(done.state, JobState::Done);
     let w = m.w();
     assert_eq!((w.bytes_in, w.files.len()), (had, 4));
@@ -373,4 +373,28 @@ fn copies_for_clients_who_cannot_open_the_originals() {
     assert_eq!(v.fingerprint(), before);
     let left = |d: &Path| std::fs::read_dir(d).map(|d| d.count()).unwrap_or(0);
     assert_eq!(left(&mac.dir.path().join("work")), 0, "no copies left behind");
+}
+
+#[test]
+fn signing_in_says_which_permissions_are_still_off() {
+    let m = Mock::start();
+    let s = SignIn::begin("test-key", "http://127.0.0.1:53682/oauth", &[1; 48]);
+    let g = s.finish(&m.endpoints(), "test-key", "good").unwrap();
+    assert_eq!(g.refresh_token, "refresh-me");
+    assert_eq!(g.missing, ["sharing.read", "sharing.write"]);
+    assert!(s.finish(&m.endpoints(), "test-key", "stale").is_err());
+}
+
+#[test]
+fn a_show_never_lands_in_someone_elses_dropbox() {
+    let (v, m, mac) = (Drive::new(), Mock::start(), Mac::new());
+    let j = job(&m, &small_show(&v, 2), &Answers::default());
+    m.w().email = Some("personal@example.com".into());
+    let r = mac.ready(&m, j);
+    r.run();
+    let j = r.snapshot();
+    assert_eq!(j.state, JobState::NeedsYou);
+    assert!(j.message.as_deref().unwrap().contains("signed in as personal@example.com"), "{:?}", j.message);
+    assert!(m.w().files.is_empty());
+    assert_eq!(m.w().calls.get("files/create_folder_v2"), None);
 }

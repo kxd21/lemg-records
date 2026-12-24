@@ -1,7 +1,7 @@
 //! One show on its way to Dropbox. Progress is written to disk after every
 //! piece, so a quit, crash, sleep, lost connection or unplugged drive costs at
 //! most the piece that was in flight.
-use crate::dropbox::{correct_offset, Client, Destination, Error, Link, RemoteFile};
+use crate::dropbox::{correct_offset, Account, Client, Destination, Error, Link, RemoteFile};
 use crate::hash::{hash_file, ContentHasher};
 use crate::media::Ffmpeg;
 use crate::plan::Plan;
@@ -71,6 +71,9 @@ pub struct Job {
     /// Folders to make on the way there, outermost first.
     pub make: Vec<String>,
     pub adding: bool,
+    /// Who started it, and which team space it belongs in.
+    #[serde(default)]
+    pub account: Account,
     pub files: Vec<JobFile>,
     pub state: JobState,
     pub message: Option<String>,
@@ -80,7 +83,7 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn new(plan: &Plan, scan: &Scan, dest: &Destination, add_to: Option<&str>) -> Result<Self> {
+    pub fn new(plan: &Plan, scan: &Scan, dest: &Destination, account: &Account, add_to: Option<&str>) -> Result<Self> {
         if !plan.ready {
             bail!("There are still questions to answer about this show.");
         }
@@ -117,6 +120,7 @@ impl Job {
             make: vec![format!("{}/{}", dest.records, dest.year), quarter.clone(), format!("{quarter}/{folder}")],
             folder,
             adding: add_to.is_some(),
+            account: account.clone(),
             files,
             state: JobState::Uploading,
             message: None,
@@ -154,6 +158,11 @@ impl Store {
         f.sync_data()?;
         std::fs::rename(tmp, path)?;
         Ok(())
+    }
+
+    /// Drops the record of a show. The recordings themselves aren't touched.
+    pub fn forget(&self, job: &Job) -> Result<()> {
+        Ok(std::fs::remove_file(self.dir.join(format!("{}.json", job.id)))?)
     }
 
     pub fn load_all(&self) -> Vec<Job> {
@@ -353,7 +362,13 @@ impl Running {
     }
 
     fn go(self: &Arc<Self>) -> std::result::Result<(), Halt> {
-        for folder in self.snapshot().make {
+        let me = self.patiently(|| self.client.sign_in())?;
+        let job = self.snapshot();
+        let same_team = me.team_space.is_some() && me.team_space == job.account.team_space;
+        if !same_team && me.email != job.account.email {
+            return Err(Halt::Everyone(format!("{} started this upload, and Dropbox is now signed in as {}. Connect the first account again to carry on.", job.account.email, me.email)));
+        }
+        for folder in job.make {
             self.patiently(|| self.client.make_folder(&folder)).map_err(|h| match h {
                 Halt::File(_, m) => Halt::Everyone(format!("I couldn't make the folder {folder}. {m}")),
                 h => h,
